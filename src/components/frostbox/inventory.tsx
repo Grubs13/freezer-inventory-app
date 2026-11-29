@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Fragment, useState } from 'react';
 import { Badge, Button, cx, Icon, QuantityStepper, VoiceButton, type IconName, type VoiceState } from './ui';
 import { initials, type Freshness, type Source } from '@/lib/domain';
+import type { PackPatch } from '@/lib/inventory';
 
 /** One pack as the components show it. Dates arrive already formatted. */
 export type LotView = {
@@ -66,14 +67,14 @@ function dateParts(iso: string): [string, string] {
   return [d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase(), String(d.getDate())];
 }
 
-export function LotList({ lots, unit, title = 'Packs', onAdd, onQtyChange, onBestBy, disabled }: {
+export function LotList({ lots, unit, title = 'Packs', onAdd, onQtyChange, onEdit, disabled }: {
   lots: LotView[];
   unit?: string;
   title?: string | false;
   onAdd?: () => void;
   onQtyChange?: (lot: LotView, n: number) => void;
-  /** Save a best-by date for one pack, or null to go back to the default. Resolves to an error message or null. */
-  onBestBy?: (lot: LotView, date: string | null) => Promise<string | null>;
+  /** Correct one pack's date in or best-by. Resolves to an error message or null. */
+  onEdit?: (lot: LotView, patch: PackPatch) => Promise<string | null>;
   disabled?: boolean;
 }) {
   const sum = lots.reduce((n, l) => n + l.qty, 0);
@@ -99,12 +100,18 @@ export function LotList({ lots, unit, title = 'Packs', onAdd, onQtyChange, onBes
             <li key={l.id} className={cx('fb-lot', i === 0 && 'is-first')} data-testid="lot">
               <div className="fb-lot__date" aria-hidden><span>{mon}</span><b>{day}</b></div>
               <div className="fb-lot__main">
-                <div className="fb-lot__title">{l.added}{i === 0 && lots.length > 1 && <Badge tone="frost">Use first</Badge>}</div>
+                <div className="fb-lot__title">
+                  {onEdit ? (
+                    <button type="button" className="fb-lot__fix" aria-expanded={editing === l.id}
+                      aria-label={`${l.added}. Change the date it went in`} onClick={() => setEditing(editing === l.id ? null : l.id)}>{l.added}</button>
+                  ) : l.added}
+                  {i === 0 && lots.length > 1 && <Badge tone="frost">Use first</Badge>}
+                </div>
                 <div className="fb-lot__meta">
                   <Badge tone={l.status} dot />
-                  {l.bestBy && !onBestBy && <span>Best by {l.bestBy}{l.bestBySet ? ' (set by you)' : ''}</span>}
+                  {l.bestBy && !onEdit && <span>Best by {l.bestBy}{l.bestBySet ? ' (set by you)' : ''}</span>}
                 </div>
-                {l.bestBy && onBestBy && (
+                {l.bestBy && onEdit && (
                   <button type="button" className="fb-lot__bestby" aria-expanded={editing === l.id}
                     aria-label={`Best by ${l.bestBy}${l.bestBySet ? ', set by you' : ''}. Change best-by date`} onClick={() => setEditing(editing === l.id ? null : l.id)}>
                     <Icon name="clock" size={12} />Best by {l.bestBy}{l.bestBySet ? ' (set by you)' : ''}
@@ -119,7 +126,7 @@ export function LotList({ lots, unit, title = 'Packs', onAdd, onQtyChange, onBes
               </div>
               <QuantityStepper size="sm" value={l.qty} unit={l.unit} onChange={(n) => onQtyChange?.(l, n)}
                 label={`Quantity in pack ${l.added.toLowerCase()}`} trashAtOne disabled={disabled || !onQtyChange} />
-              {editing === l.id && onBestBy && <BestByEditor lot={l} onSave={onBestBy} onClose={() => setEditing(null)} />}
+              {editing === l.id && onEdit && <PackEditor lot={l} onSave={onEdit} onClose={() => setEditing(null)} />}
             </li>
           );
         })}
@@ -128,27 +135,39 @@ export function LotList({ lots, unit, title = 'Packs', onAdd, onQtyChange, onBes
   );
 }
 
-function BestByEditor({ lot, onSave, onClose }: { lot: LotView; onSave: (lot: LotView, date: string | null) => Promise<string | null>; onClose: () => void }) {
-  const [date, setDate] = useState(lot.bestByDate ?? lot.date);
+/** Fixes a pack's dates. Sends only what changed, so a default best-by keeps following the date it went in. */
+function PackEditor({ lot, onSave, onClose }: { lot: LotView; onSave: (lot: LotView, patch: PackPatch) => Promise<string | null>; onClose: () => void }) {
+  const [frozenOn, setFrozenOn] = useState(lot.date);
+  const [best, setBest] = useState(lot.bestByDate ?? lot.date);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  async function save(value: string | null) {
+  async function save(patch: PackPatch) {
+    if (Object.keys(patch).length === 0) return onClose();
     setBusy(true);
-    const failure = await onSave(lot, value);
+    const failure = await onSave(lot, patch);
     setBusy(false);
     if (failure) setError(failure);
     else onClose();
   }
+  const moved: PackPatch = frozenOn !== lot.date ? { frozen_on: frozenOn } : {};
   return (
-    <form className="fb-lot__edit" onSubmit={(e) => { e.preventDefault(); void save(date); }}>
-      <label className="field"><span>Best-by date</span>
-        <input className="input" type="date" required min={lot.date} value={date} onChange={(e) => setDate(e.target.value)} autoFocus />
+    <form className="fb-lot__edit" onSubmit={(e) => { e.preventDefault(); void save({ ...moved, ...(best !== lot.bestByDate ? { best_by: best } : {}) }); }}>
+      <label className="field"><span>Went in on</span>
+        <input className="input" type="date" required value={frozenOn} onChange={(e) => setFrozenOn(e.target.value)} autoFocus />
       </label>
-      <p className="t-caption muted">Use the date on the package, or your own. It decides when this pack shows as Use soon or Past best.</p>
+      <label className="field"><span>Best-by date</span>
+        <input className="input" type="date" required min={frozenOn} value={best} onChange={(e) => setBest(e.target.value)} />
+      </label>
+      <p className="t-caption muted">
+        {lot.bestBySet ? 'Set by you. ' : best === lot.bestByDate && frozenOn !== lot.date
+          ? 'Leave best-by as it is and it moves with the new date. '
+          : 'Worked out from the category and the date it went in. '}
+        Use the date on the package, or your own. It decides when this pack shows as Use soon or Past best.
+      </p>
       {error && <p className="t-caption" role="alert" style={{ color: 'var(--expired)' }}>{error}</p>}
       <div className="row" style={{ flexWrap: 'wrap' }}>
-        <Button type="submit" variant="primary" size="sm" disabled={busy || !date}>Save best-by</Button>
-        {lot.bestBySet && <Button size="sm" disabled={busy} onClick={() => void save(null)}>Use the default</Button>}
+        <Button type="submit" variant="primary" size="sm" disabled={busy || !frozenOn || !best}>Save pack</Button>
+        {lot.bestBySet && <Button size="sm" disabled={busy} onClick={() => void save({ ...moved, best_by: null })}>Use the default best-by</Button>}
         <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
       </div>
     </form>

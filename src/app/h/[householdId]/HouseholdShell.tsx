@@ -7,7 +7,7 @@ import { TabBar, Toast, type Tab } from '@/components/frostbox/inventory';
 import { Icon, Mark } from '@/components/frostbox/ui';
 import { VoiceSheet, type VoiceMode } from '@/components/frostbox/VoiceSheet';
 import { localToday, type Draft, type InventoryItem, type Source } from '@/lib/domain';
-import { apply, loadInventory, setBestBy, toActions, type Action } from '@/lib/inventory';
+import { apply, editItem, editPack, loadInventory, toActions, type Action, type ItemPatch, type PackPatch } from '@/lib/inventory';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import type { Change } from '@/lib/views';
 
@@ -23,7 +23,9 @@ type Household = {
   today: string;
   busy: boolean;
   change: (c: Change, source?: Source) => Promise<void>;
-  setPackBestBy: (lotId: string, date: string | null, label: string) => Promise<string | null>;
+  /** Correct an item or one of its packs. Each resolves to an error message, or null after showing `done`. */
+  fixItem: (itemId: string, patch: ItemPatch, done: string) => Promise<string | null>;
+  fixPack: (lotId: string, patch: PackPatch, done: string) => Promise<string | null>;
   openVoice: (mode: VoiceMode) => void;
 };
 
@@ -109,14 +111,16 @@ export function HouseholdShell({ household, freezers, initialItems, children }: 
     else show({ text: c.text, detail: c.detail, undo: result.undo, freezerId });
   }, [run, show, freezerId]);
 
-  const setPackBestBy = useCallback(async (lotId: string, date: string | null, label: string) => {
+  const fix = useCallback(async (write: () => Promise<string | null>, done: string) => {
     setBusy(true);
-    const failure = await setBestBy(supabase, lotId, date);
+    const failure = await write();
     if (!failure) await refresh();
     setBusy(false);
-    if (!failure) show({ text: date ? `Best-by set to ${label}` : 'Best-by back to the default', freezerId });
+    if (!failure) show({ text: done, freezerId });
     return failure;
-  }, [supabase, refresh, show, freezerId]);
+  }, [refresh, show, freezerId]);
+  const fixItem = useCallback((itemId: string, patch: ItemPatch, done: string) => fix(() => editItem(supabase, itemId, patch), done), [fix, supabase]);
+  const fixPack = useCallback((lotId: string, patch: PackPatch, done: string) => fix(() => editPack(supabase, lotId, patch), done), [fix, supabase]);
 
   async function undo(t: ToastState) {
     const result = await run(t.freezerId, t.undo!, 'manual');
@@ -144,7 +148,7 @@ export function HouseholdShell({ household, freezers, initialItems, children }: 
   const active = pathname.startsWith(`${base}/activity`) ? 'activity' : pathname.startsWith(`${base}/settings`) ? 'settings' : 'inventory';
 
   const value: Household | null = today
-    ? { household, freezers, freezer, setFreezerId, items, inFreezer, today, busy, change, setPackBestBy, openVoice: setVoice }
+    ? { household, freezers, freezer, setFreezerId, items, inFreezer, today, busy, change, fixItem, fixPack, openVoice: setVoice }
     : null;
 
   return (

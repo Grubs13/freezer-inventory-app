@@ -5,14 +5,16 @@ import { useEffect, useMemo, useState } from 'react';
 import { useHousehold } from '../../HouseholdShell';
 import { LotList } from '@/components/frostbox/inventory';
 import { Button, Icon, StatCard } from '@/components/frostbox/ui';
-import { bestBy, categoryOf, daysSince, formatNumber, initials, shortDate, total, unitWord } from '@/lib/domain';
+import { CATEGORIES, UNITS, bestBy, categoryOf, daysSince, formatNumber, initials, shortDate, total, unitWord, type Category, type InventoryItem, type Unit } from '@/lib/domain';
+import type { ItemPatch } from '@/lib/inventory';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import { itemStatus, lotViews, stepLot } from '@/lib/views';
 
 type Movement = { id: number; delta: number; source: string; user_id: string; created_at: string };
 
 export function ItemDetail({ itemId }: { itemId: string }) {
-  const { household, freezers, freezer, setFreezerId, items, today, busy, change, setPackBestBy } = useHousehold();
+  const { household, freezers, freezer, setFreezerId, items, today, busy, change, fixItem, fixPack } = useHousehold();
+  const [editing, setEditing] = useState(false);
   const supabase = useMemo(() => supabaseBrowser(), []);
   const item = items.find((i) => i.id === itemId);
   const [history, setHistory] = useState<{ rows: Movement[]; who: Map<string, string> } | null>(null);
@@ -65,11 +67,16 @@ export function ItemDetail({ itemId }: { itemId: string }) {
       {back}
       <div className="detailhead">
         <div className="fb-item__tile" aria-hidden>{initials(category.label)}</div>
-        <div>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <h1 className="t-title">{item.name}</h1>
           <div className="t-label muted" style={{ fontWeight: 400 }}>{category.label} · keeps about {category.months} months</div>
         </div>
+        {!editing && <Button size="sm" onClick={() => setEditing(true)}>Edit</Button>}
       </div>
+      {editing && (
+        <ItemEditor item={item} freezers={freezers} onClose={() => setEditing(false)}
+          onSave={(patch) => fixItem(item.id, patch, `Saved changes to ${patch.name ?? item.name}`)} />
+      )}
 
       {oldestLot ? (
         <>
@@ -82,7 +89,8 @@ export function ItemDetail({ itemId }: { itemId: string }) {
           <div style={{ marginTop: 'var(--space-4)' }}>
             <LotList lots={lotViews(item, today)} unit={weighed ? item.unit : undefined} onAdd={addPack} disabled={busy}
               onQtyChange={(l, n) => change(stepLot(item, item.lots.find((x) => x.id === l.id)!, n, today))}
-              onBestBy={(l, date) => setPackBestBy(l.id, date, date ? shortDate(date, today) : '')} />
+              onEdit={(l, patch) => fixPack(l.id, patch, patch.frozen_on ? `Pack moved to ${shortDate(patch.frozen_on, today)}`
+                : patch.best_by ? `Best-by set to ${shortDate(patch.best_by, today)}` : 'Best-by back to the default')} />
           </div>
         </>
       ) : (
@@ -116,5 +124,66 @@ export function ItemDetail({ itemId }: { itemId: string }) {
         <p className="muted t-label" style={{ fontWeight: 400 }}>{history ? 'No history yet.' : 'Loading…'}</p>
       )}
     </>
+  );
+}
+
+/** Fixes the item itself. Sends only the fields that changed. */
+function ItemEditor({ item, freezers, onSave, onClose }: {
+  item: InventoryItem;
+  freezers: { id: string; name: string }[];
+  onSave: (patch: ItemPatch) => Promise<string | null>;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(item.name);
+  const [category, setCategory] = useState<Category>(item.category);
+  const [unit, setUnit] = useState<Unit>(item.unit);
+  const [freezerId, setFreezerId] = useState(item.freezerId);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function save() {
+    const patch: ItemPatch = {
+      ...(name.trim() !== item.name ? { name: name.trim() } : {}),
+      ...(category !== item.category ? { category } : {}),
+      ...(unit !== item.unit ? { unit } : {}),
+      ...(freezerId !== item.freezerId ? { freezer_id: freezerId } : {}),
+    };
+    if (Object.keys(patch).length === 0) return onClose();
+    setBusy(true);
+    const failure = await onSave(patch);
+    setBusy(false);
+    if (failure) setError(failure);
+    else onClose();
+  }
+
+  return (
+    <form className="fb-lot__edit" style={{ marginBottom: 'var(--space-4)' }} onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <label className="field"><span>Name</span>
+        <input className="input" value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} autoFocus />
+      </label>
+      <label className="field"><span>Category</span>
+        <select className="input" value={category} onChange={(e) => setCategory(e.target.value as Category)}>
+          {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+        </select>
+      </label>
+      <label className="field"><span>Unit</span>
+        <select className="input" value={unit} onChange={(e) => setUnit(e.target.value as Unit)}>
+          {UNITS.map((u) => <option key={u.id} value={u.id}>{u.id === 'item' ? 'Count (no unit)' : u.many}</option>)}
+        </select>
+      </label>
+      {freezers.length > 1 && (
+        <label className="field"><span>Freezer</span>
+          <select className="input" value={freezerId} onChange={(e) => setFreezerId(e.target.value)}>
+            {freezers.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+          </select>
+        </label>
+      )}
+      <p className="t-caption muted">Changing the unit keeps the amounts as they are. To fix a pack’s date or amount, use the pack below.</p>
+      {error && <p className="t-caption" role="alert" style={{ color: 'var(--expired)' }}>{error}</p>}
+      <div className="row" style={{ flexWrap: 'wrap' }}>
+        <Button type="submit" variant="primary" size="sm" disabled={busy || !name.trim()}>Save changes</Button>
+        <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
+      </div>
+    </form>
   );
 }
