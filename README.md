@@ -9,6 +9,7 @@ A shared inventory for a deep freeze. Use it from any phone or computer, and add
 - Each pack keeps the date it went in, and adding twice on one day goes into that day's pack. Taking food out uses the oldest pack first, unless you name one ("the chicken from October") or use that pack's own stepper.
 - Every item shows Fresh, Use soon or Past best, worked out from its category's typical freezer life. You can set a pack's own best-by date instead, for example from the package.
 - Every save shows an Undo button for 5 seconds. Undo puts food back into the packs it came from.
+- Already keep a list? **Import from file** reads a .csv or .xlsx spreadsheet, one item per row: the food ("3 packs ground beef") then the date it went in ("Oct 19, 2026" or "April 2026"). Columns named Quantity, Unit, Category or Best by are read too. You review every row before it saves, and one Undo takes the whole import back out.
 
 ## Stack
 
@@ -74,7 +75,7 @@ Sign-in codes go to the local mail catcher at http://127.0.0.1:54324 on the comp
 
 | Command | What it checks |
 |---|---|
-| `npm test` | The voice parser, against real phrasing, including packs from a named month and questions |
+| `npm test` | The voice parser, against real phrasing, including packs from a named month and questions. The spreadsheet importer, against a real freezer list in `src/lib/fixtures/`. |
 | `npm run db:test` | Database access rules. Three users, and a stranger cannot read or change another household. |
 | `npm run e2e` | The whole app in a browser: invites, the voice flow (with a stand-in for the browser's speech service), packs, undo, questions, live sync between two phones, household isolation, the desktop table and dark mode. Needs `npm run build && npm start` running first. |
 

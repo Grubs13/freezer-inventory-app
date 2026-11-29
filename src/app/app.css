@@ -107,6 +107,11 @@ input, select, textarea { font: inherit; color: inherit; }
 .fb-sheet__alt { display: block; margin: var(--space-3) auto 0; border: 0; background: none; color: var(--frost); font-weight: 500; cursor: pointer; }
 .fb-sheet__foot .fb-btn--secondary { flex: none; }
 .fb-sheet__error { margin: 0 0 var(--space-3); font-size: 13px; color: var(--expired); }
+.fb-sheet__foot--sticky { position: sticky; bottom: calc(-1 * var(--space-6)); margin-bottom: calc(-1 * var(--space-6)); padding: var(--space-3) 0 var(--space-6); background: var(--surface); border-top: 1px solid var(--line); }
+.fb-drop { display: grid; justify-items: center; gap: var(--space-1); padding: var(--space-6) var(--space-4); border: 1.5px dashed var(--line-strong); border-radius: var(--radius-lg); background: var(--surface-sunken); color: var(--frost-strong); text-align: center; cursor: pointer; }
+.fb-drop:hover, .fb-drop.is-over { border-color: var(--frost); background: var(--frost-soft); }
+.fb-drop:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.fb-drop__title { font-size: 17px; font-weight: 600; color: var(--ink); }
 
 .fb-action { width: 100%; text-align: left; font: inherit; color: inherit; background: var(--surface); cursor: pointer; }
 .fb-action--add { background: var(--frost-soft); border-color: transparent; }

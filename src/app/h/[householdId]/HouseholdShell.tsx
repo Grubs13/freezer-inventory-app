@@ -127,7 +127,8 @@ export function HouseholdShell({ household, freezers, initialItems, children }: 
     const result = await run(freezerId, toActions(drafts), source);
     if (result.error !== null) return result.error;
     setVoice(null);
-    show({ text: drafts.length === 1 ? 'Saved 1 change' : `Saved ${drafts.length} changes`, undo: result.undo, freezerId });
+    const noun = voice === 'import' ? (drafts.length === 1 ? 'item' : 'items') : (drafts.length === 1 ? 'change' : 'changes');
+    show({ text: `${voice === 'import' ? 'Imported' : 'Saved'} ${drafts.length} ${noun}`, undo: result.undo, freezerId });
     return null;
   }
 
@@ -172,7 +173,7 @@ export function HouseholdShell({ household, freezers, initialItems, children }: 
       </div>
 
       {voice && today && (
-        <VoiceSheet key={voice} mode={voice} items={inFreezer} today={today} onSave={saveDrafts} onClose={() => setVoice(null)} />
+        <VoiceSheet key={voice} mode={voice} items={inFreezer} today={today} freezerName={freezers.length > 1 ? freezer.name : undefined} onSave={saveDrafts} onClose={() => setVoice(null)} />
       )}
       {toast && <Toast text={toast.text} detail={toast.detail} tone={toast.error ? 'error' : undefined} onUndo={toast.undo?.length ? () => undo(toast) : undefined} />}
     </div>
