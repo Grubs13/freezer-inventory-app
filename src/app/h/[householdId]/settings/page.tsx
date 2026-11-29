@@ -14,11 +14,12 @@ export default async function SettingsPage({ params, searchParams }: Params) {
   const { householdId } = await params;
   const { error, notice } = await searchParams;
   const { supabase, user } = await requireUser();
-  const [{ data: household }, { data: freezers }, { data: members }, { data: invites }] = await Promise.all([
+  const [{ data: household }, { data: freezers }, { data: members }, { data: invites }, { data: isAdmin }] = await Promise.all([
     supabase.from('households').select('id, name').eq('id', householdId).maybeSingle(),
     supabase.from('freezers').select('id, name').eq('household_id', householdId).order('created_at'),
     supabase.from('memberships').select('user_id, email, role').eq('household_id', householdId).order('created_at'),
     supabase.from('invites').select('id, email, role').eq('household_id', householdId).order('created_at'),
+    supabase.rpc('is_app_admin'),
   ]);
   if (!household) notFound();
   const isOwner = members?.some((m) => m.user_id === user.id && m.role === 'owner') ?? false;
@@ -96,12 +97,12 @@ export default async function SettingsPage({ params, searchParams }: Params) {
               <div className="people__who"><b>{m.email}{m.user_id === user.id ? ' (you)' : ''}</b><span>{m.role === 'owner' ? 'Owner' : 'Member'}</span></div>
               {isOwner && m.user_id !== user.id && (
                 <>
-                  <form action={setRole}>
+                  {(isAdmin || m.role === 'owner') && <form action={setRole}>
                     {hidden}
                     <input type="hidden" name="userId" value={m.user_id} />
                     <input type="hidden" name="role" value={m.role === 'owner' ? 'member' : 'owner'} />
                     <button className={btn('secondary', 'sm')}>{m.role === 'owner' ? 'Make member' : 'Make owner'}</button>
-                  </form>
+                  </form>}
                   <form action={removeMember}>
                     {hidden}
                     <input type="hidden" name="userId" value={m.user_id} />
@@ -126,15 +127,21 @@ export default async function SettingsPage({ params, searchParams }: Params) {
           <form action={inviteMember} className="card stack" style={{ marginTop: 'var(--space-3)' }}>
             {hidden}
             <div className="row" style={{ alignItems: 'flex-end' }}>
-              <label className="field"><span>Invite someone</span>
+              <label className="field"><span>{isAdmin ? 'Invite someone' : 'Add a member'}</span>
                 <input name="email" type="email" required placeholder="name@example.com" className="input" />
               </label>
-              <label className="field" style={{ flex: 'none', width: 120 }}><span>Role</span>
-                <select name="role" className="input"><option value="member">Member</option><option value="owner">Owner</option></select>
-              </label>
+              {isAdmin && (
+                <label className="field" style={{ flex: 'none', width: 120 }}><span>Role</span>
+                  <select name="role" className="input"><option value="member">Member</option><option value="owner">Owner</option></select>
+                </label>
+              )}
             </div>
-            <button className={btn('primary', 'lg', true)}>Send invite</button>
-            <p className="muted t-caption">Members add and take out food. Owners also manage freezers and people.</p>
+            <button className={btn('primary', 'lg', true)}>{isAdmin ? 'Send invite' : 'Add member'}</button>
+            <p className="muted t-caption">
+              {isAdmin
+                ? 'Members add and take out food. Owners also manage freezers and people. You can invite people who are new to Frostbox.'
+                : 'Members add and take out food. You can add people who already use Frostbox. To bring in someone new, ask the app owner to invite them first.'}
+            </p>
           </form>
         )}
       </Section>

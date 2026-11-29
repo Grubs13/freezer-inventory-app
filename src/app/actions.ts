@@ -57,9 +57,20 @@ export async function inviteMember(form: FormData) {
   const { supabase } = await requireUser();
   const id = text(form, 'householdId');
   const email = text(form, 'email').toLowerCase();
-  const role = text(form, 'role') === 'owner' ? 'owner' : 'member';
+  const { data: isAdmin } = await supabase.rpc('is_app_admin');
+  const role = isAdmin && text(form, 'role') === 'owner' ? 'owner' : 'member';
   const { error } = await supabase.from('invites').insert({ household_id: id, email, role });
-  if (error) back(id, { error: error.code === '23505' ? 'That email is already invited.' : error.message });
+  if (error) {
+    back(id, {
+      error: error.code === '23505'
+        ? 'That email is already invited.'
+        : error.code === '42501' && !isAdmin
+          ? `There’s no Frostbox account for ${email} yet. Ask the app owner to invite them first, then add them here.`
+          : error.message,
+    });
+  }
+  // Only app admins may create accounts. For everyone else the database already required an existing account.
+  if (!isAdmin) back(id, { notice: `Added ${email}. They’ll see this household next time they open the app.` });
 
   const h = await headers();
   const origin = `${h.get('x-forwarded-proto') ?? 'https'}://${h.get('x-forwarded-host') ?? h.get('host')}`;
@@ -86,7 +97,7 @@ export async function setRole(form: FormData) {
   const id = text(form, 'householdId');
   const role = text(form, 'role') === 'owner' ? 'owner' : 'member';
   const { error } = await supabase.from('memberships').update({ role }).eq('household_id', id).eq('user_id', text(form, 'userId'));
-  back(id, error ? { error: error.message } : { notice: 'Role updated.' });
+  back(id, error ? { error: error.code === '42501' ? 'Only the app owner can make someone an owner for now.' : error.message } : { notice: 'Role updated.' });
 }
 
 export async function removeMember(form: FormData) {

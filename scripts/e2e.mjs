@@ -105,6 +105,9 @@ try {
   console.log('ok  uninvited emails cannot sign in');
 
   const me = await acceptInviteLink(browser, owner, ownerInvitedAt);
+  const { data: listed } = await admin.auth.admin.listUsers({ perPage: 1000 });
+  const ownerId = listed.users.find((u) => u.email === owner).id;
+  assert.equal((await admin.from('app_admins').insert({ user_id: ownerId })).error, null, 'the first owner is made the app admin');
   await me.getByLabel('Household name').fill('Home');
   await me.getByRole('button', { name: 'Create household' }).click();
   await me.waitForURL(/\/h\/[^/]+$/);
@@ -233,6 +236,19 @@ try {
   await outsider.goto(`${home}/activity`);
   assert.equal(await outsider.getByText(/Ground turkey/).count(), 0, 'stranger sees no activity from another household');
   console.log('ok  a different household cannot open yours');
+
+  await outsider.goto(`${new URL(outsider.url()).origin}/?all=1`);
+  await outsider.getByRole('link', { name: 'Friend house' }).click();
+  await outsider.waitForURL(/\/h\/[^/]+$/);
+  await outsider.goto(`${outsider.url()}/settings`);
+  assert.equal(await outsider.getByLabel('Role').count(), 0, 'non-admin owners get no role choice');
+  await outsider.getByLabel('Add a member').fill(`newcomer-${run}@test.dev`);
+  await outsider.getByRole('button', { name: 'Add member' }).click();
+  await outsider.getByText(/There’s no Frostbox account for newcomer-/).waitFor();
+  await outsider.getByLabel('Add a member').fill(member);
+  await outsider.getByRole('button', { name: 'Add member' }).click();
+  await outsider.getByText(`Added ${member}.`).waitFor();
+  console.log('ok  a non-admin owner can add existing users as members but cannot bring in new people');
 
   await me.goto(`${home}/activity`);
   await me.getByText(/by voice/).first().waitFor();

@@ -2,7 +2,7 @@
 
 A shared inventory for a deep freeze. Use it from any phone or computer, and add or take out food by voice.
 
-- Households hold one or more freezers. An owner invites people as members or owners.
+- Households hold one or more freezers. App admins invite new people to Frostbox, as members or owners. Other household owners can add people who already have an account to their own household, as members only.
 - People see only the households they belong to. The database enforces this, not just the app.
 - Say or type "add two packs of ground turkey and 1.5 pounds of venison" or "took out a frozen pizza". The app shows what it understood, and you confirm before anything changes.
 - Browse by category (meat, poultry, seafood, frozen meals, vegetables, fruit, bread and baked goods, desserts, other).
@@ -92,6 +92,11 @@ Sign-in codes go to the local mail catcher at http://127.0.0.1:54324 on the comp
    - Under **SMTP Settings**, connect an email provider. Supabase's built-in sender allows only a few emails an hour and is meant for testing. [Resend](https://resend.com) has a free tier that is plenty for a household.
 3. **Deploy to Vercel.** Import the GitHub repository and set the three variables from `.env.example` with your project's values. These are under Project Settings, API Keys.
 4. **Invite yourself.** In Supabase, go to Authentication, Users, Invite user. Open the email, tap the link, and create your household.
+5. **Make yourself an app admin.** In the Supabase SQL editor, run:
+   ```sql
+   insert into public.app_admins (user_id) select id from auth.users where email = 'you@example.com';
+   ```
+   Only app admins can invite people who are new to Frostbox or make someone an owner.
 
 The free Supabase tier pauses a project after about a week with no activity. Regular use keeps it awake. If it does pause, restore it from the dashboard.
 
