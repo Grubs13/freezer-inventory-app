@@ -191,13 +191,13 @@ try {
 
   const editItem = async (fields) => {
     await me.getByRole('button', { name: 'Edit', exact: true }).click();
-    if (fields.name) await me.getByLabel('Name', { exact: true }).fill(fields.name);
-    if (fields.category) await me.getByLabel('Category', { exact: true }).selectOption(fields.category);
+    if (fields.name) await me.getByRole('textbox', { name: 'Name', exact: true }).fill(fields.name);
+    if (fields.category) await me.getByRole('combobox', { name: 'Category', exact: true }).selectOption(fields.category);
     await me.getByRole('button', { name: 'Save changes' }).click();
     await me.getByRole('heading', { name: fields.name, exact: true }).waitFor();
   };
   await me.getByRole('button', { name: 'Edit', exact: true }).click();
-  const category = await me.getByLabel('Category', { exact: true }).inputValue();
+  const category = await me.getByRole('combobox', { name: 'Category', exact: true }).inputValue();
   await me.getByRole('button', { name: 'Cancel' }).click();
   await editItem({ name: 'Turkey mince', category: 'desserts' });
   await me.getByText(/^Desserts · keeps about/).waitFor();
@@ -206,14 +206,14 @@ try {
 
   const pack = me.getByTestId('lot').first();
   await pack.getByRole('button', { name: /Change the date it went in/ }).click();
-  const wentIn = pack.getByLabel('Went in on', { exact: true });
+  const wentIn = pack.getByRole('textbox', { name: 'Went in on', exact: true });
   const original = await wentIn.inputValue();
   await wentIn.fill(`${original.slice(0, 4)}-09-30`);
   await pack.getByRole('button', { name: 'Save pack' }).click();
   await me.getByTestId('lot').first().getByText(/Added Sep 30/).waitFor();
   assert.equal(await me.getByTestId('lot').first().getByText('(set by you)').count(), 0, 'default best-by follows the new date');
   await me.getByTestId('lot').first().getByRole('button', { name: /Change the date it went in/ }).click();
-  await me.getByTestId('lot').first().getByLabel('Went in on', { exact: true }).fill(original);
+  await me.getByTestId('lot').first().getByRole('textbox', { name: 'Went in on', exact: true }).fill(original);
   await me.getByTestId('lot').first().getByRole('button', { name: 'Save pack' }).click();
   await me.getByTestId('lot').first().getByText(/Added Oct 2/).waitFor();
   console.log('ok  an item\'s name and category, and a pack\'s date in, can be corrected from the item page');
