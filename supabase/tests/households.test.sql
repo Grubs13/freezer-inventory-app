@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(38);
+select plan(41);
 
 insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-00000000000a', 'owner@test.dev'),
@@ -96,6 +96,7 @@ select is((select role::text from public.memberships where user_id = auth.uid())
 
 select pg_temp.act_as('00000000-0000-0000-0000-00000000000c', 'stranger@test.dev');
 select is((select count(*)::int from public.households), 1, 'stranger sees only their own household');
+insert into ctx select 'other_freezer', id from public.freezers where household_id = (select id from ctx where key = 'other');
 select is((select count(*)::int from public.freezers where household_id = (select id from ctx where key = 'home')), 0, 'stranger cannot see the other freezers');
 select is((select count(*)::int from public.lots where household_id = (select id from ctx where key = 'home')), 0, 'stranger cannot see the other packs');
 select is((select count(*)::int from public.movements), 0, 'stranger cannot see the other activity');
@@ -115,6 +116,13 @@ select is(public.accept_my_invites(), 0, 'stranger has no invites to accept');
 
 select pg_temp.act_as('00000000-0000-0000-0000-00000000000a', 'owner@test.dev');
 select is((select count(*)::int from public.lots), 2, 'stranger deletes left the other household untouched');
+insert into public.freezers (household_id, name) select id, 'Garage' from ctx where key = 'home';
+insert into ctx select 'garage', id from public.freezers where name = 'Garage';
+select lives_ok($$ update public.items set freezer_id = (select id from ctx where key = 'garage') where name = 'Ground turkey' $$,
+  'an item can move to another freezer in its household');
+select is((select f.name from public.items i join public.freezers f on f.id = i.freezer_id where i.name = 'Ground turkey'), 'Garage', 'the moved item is in the new freezer');
+select throws_ok($$ update public.items set freezer_id = (select id from ctx where key = 'other_freezer') where name = 'Ground turkey' $$,
+  '23503', null, 'an item cannot move into another household''s freezer');
 select throws_ok($$ delete from public.memberships where user_id = auth.uid() $$,
   'P0001', 'A household needs at least one owner', 'the last owner cannot leave');
 delete from public.memberships where user_id = '00000000-0000-0000-0000-00000000000b';

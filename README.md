@@ -80,6 +80,8 @@ Sign-in codes go to the local mail catcher at http://127.0.0.1:54324 on the comp
 | `npm run db:test` | Database access rules. Three users, and a stranger cannot read or change another household. |
 | `npm run e2e` | The whole app in a browser: invites, the voice flow (with a stand-in for the browser's speech service), packs, undo, questions, live sync between two phones, household isolation, the desktop table and dark mode. Needs `npm run build && npm start` running first. |
 
+GitHub Actions runs all of these on every push and pull request (`.github/workflows/test.yml`). It starts a local Supabase on the runner, so no secrets are needed. When the browser run fails, its screenshots are saved with the run.
+
 ## Deploy
 
 1. **Create a Supabase project** at supabase.com. Then link it and push the schema:
