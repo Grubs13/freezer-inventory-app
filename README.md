@@ -2,7 +2,7 @@
 
 A shared inventory for a deep freeze. Use it from any phone or computer, and add or take out food by voice.
 
-- Households hold one or more freezers. App admins invite new people to Frostbox, as members or owners. Other household owners can add people who already have an account to their own household, as members only.
+- Households hold one or more freezers. A household invite always adds a member to that one household. Only app admins can invite people new to Frostbox, either as a member of one of their households or as a new owner, who gets a fresh account and sets up their own household. Other household owners can add people who already have an account to their own household.
 - People see only the households they belong to. The database enforces this, not just the app.
 - Say or type "add two packs of ground turkey and 1.5 pounds of venison" or "took out a frozen pizza". The app shows what it understood, and you confirm before anything changes.
 - Browse by category (meat, poultry, seafood, frozen meals, vegetables, fruit, bread and baked goods, desserts, other).
@@ -97,7 +97,7 @@ Sign-in codes go to the local mail catcher at http://127.0.0.1:54324 on the comp
    ```sql
    insert into public.app_admins (user_id) select id from auth.users where email = 'you@example.com';
    ```
-   Only app admins can invite people who are new to Frostbox or make someone an owner.
+   Only app admins can invite people who are new to Frostbox, invite new owners, or make a member a co-owner.
 
 The free Supabase tier pauses a project after about a week with no activity. Regular use keeps it awake. If it does pause, restore it from the dashboard.
 

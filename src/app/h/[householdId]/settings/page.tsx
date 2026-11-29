@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import {
-  addFreezer, cancelInvite, deleteFreezer, deleteHousehold, inviteMember, removeMember, renameFreezer, renameHousehold, setRole, signOut,
+  addFreezer, cancelInvite, deleteFreezer, deleteHousehold, inviteMember, inviteNewOwner, removeMember, renameFreezer, renameHousehold, setRole, signOut,
 } from '@/app/actions';
 import { ThemeSwitch } from '@/components/frostbox/ThemeSwitch';
 import { requireUser } from '@/lib/supabase/server';
@@ -126,25 +126,33 @@ export default async function SettingsPage({ params, searchParams }: Params) {
         {isOwner && (
           <form action={inviteMember} className="card stack" style={{ marginTop: 'var(--space-3)' }}>
             {hidden}
-            <div className="row" style={{ alignItems: 'flex-end' }}>
-              <label className="field"><span>{isAdmin ? 'Invite someone' : 'Add a member'}</span>
-                <input name="email" type="email" required placeholder="name@example.com" className="input" />
-              </label>
-              {isAdmin && (
-                <label className="field" style={{ flex: 'none', width: 120 }}><span>Role</span>
-                  <select name="role" className="input"><option value="member">Member</option><option value="owner">Owner</option></select>
-                </label>
-              )}
-            </div>
+            <label className="field"><span>Add a member to {household.name}</span>
+              <input name="email" type="email" required placeholder="name@example.com" className="input" />
+            </label>
             <button className={btn('primary', 'lg', true)}>{isAdmin ? 'Send invite' : 'Add member'}</button>
             <p className="muted t-caption">
               {isAdmin
-                ? 'Members add and take out food. Owners also manage freezers and people. You can invite people who are new to Frostbox.'
-                : 'Members add and take out food. You can add people who already use Frostbox. To bring in someone new, ask the app owner to invite them first.'}
+                ? 'Members see this household and add and take out food. If they’re new to Frostbox, they get an invite email.'
+                : 'Members see this household and add and take out food. You can add people who already use Frostbox. To bring in someone new, ask the app owner to invite them first.'}
             </p>
           </form>
         )}
       </Section>
+
+      {isAdmin && (
+        <Section title="New people (app owner only)">
+          <form action={inviteNewOwner} className="card stack">
+            {hidden}
+            <label className="field"><span>Invite someone new to Frostbox</span>
+              <input name="email" type="email" required placeholder="name@example.com" className="input" />
+            </label>
+            <button className={btn('secondary', 'lg', true)}>Invite as a new owner</button>
+            <p className="muted t-caption">
+              They get a fresh account with nothing in it and set up their own household and freezers. They don’t see {household.name} or any of your households.
+            </p>
+          </form>
+        </Section>
+      )}
 
       <Section title="Leave or delete">
         <div className="card stack">

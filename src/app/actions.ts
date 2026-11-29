@@ -58,8 +58,7 @@ export async function inviteMember(form: FormData) {
   const id = text(form, 'householdId');
   const email = text(form, 'email').toLowerCase();
   const { data: isAdmin } = await supabase.rpc('is_app_admin');
-  const role = isAdmin && text(form, 'role') === 'owner' ? 'owner' : 'member';
-  const { error } = await supabase.from('invites').insert({ household_id: id, email, role });
+  const { error } = await supabase.from('invites').insert({ household_id: id, email, role: 'member' });
   if (error) {
     back(id, {
       error: error.code === '23505'
@@ -72,9 +71,7 @@ export async function inviteMember(form: FormData) {
   // Only app admins may create accounts. For everyone else the database already required an existing account.
   if (!isAdmin) back(id, { notice: `Added ${email}. They’ll see this household next time they open the app.` });
 
-  const h = await headers();
-  const origin = `${h.get('x-forwarded-proto') ?? 'https'}://${h.get('x-forwarded-host') ?? h.get('host')}`;
-  const { error: mailError } = await supabaseAdmin().auth.admin.inviteUserByEmail(email, { redirectTo: `${origin}/login` });
+  const { error: mailError } = await supabaseAdmin().auth.admin.inviteUserByEmail(email, { redirectTo: await loginUrl() });
   if (mailError && mailError.code !== 'email_exists') {
     back(id, { error: `Invite saved, but the email failed to send: ${mailError.message}` });
   }
@@ -83,6 +80,31 @@ export async function inviteMember(form: FormData) {
       ? `${email} already has an account. They will see this household next time they open the app.`
       : `Invite sent to ${email}.`,
   });
+}
+
+/** App admins only: a fresh account with no household. The person creates their own household when they sign in. */
+export async function inviteNewOwner(form: FormData) {
+  const { supabase } = await requireUser();
+  const id = text(form, 'householdId');
+  const email = text(form, 'email').toLowerCase();
+  const { data: isAdmin } = await supabase.rpc('is_app_admin');
+  if (!isAdmin) back(id, { error: 'Only the app owner can invite new people to Frostbox.' });
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) back(id, { error: 'Enter a full email address.' });
+
+  const { error } = await supabaseAdmin().auth.admin.inviteUserByEmail(email, { redirectTo: await loginUrl() });
+  if (error) {
+    back(id, {
+      error: error.code === 'email_exists'
+        ? `${email} already has a Frostbox account. They can create their own household from the Households screen.`
+        : `The invite email failed to send: ${error.message}`,
+    });
+  }
+  back(id, { notice: `Invite sent to ${email}. They’ll start with a fresh account and set up their own household.` });
+}
+
+async function loginUrl() {
+  const h = await headers();
+  return `${h.get('x-forwarded-proto') ?? 'https'}://${h.get('x-forwarded-host') ?? h.get('host')}/login`;
 }
 
 export async function cancelInvite(form: FormData) {

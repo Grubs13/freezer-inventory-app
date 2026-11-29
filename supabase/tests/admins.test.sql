@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(9);
+select plan(10);
 
 insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-0000000000a1', 'admin@test.dev'),
@@ -19,8 +19,10 @@ set local role authenticated;
 select pg_temp.act_as('00000000-0000-0000-0000-0000000000a1', 'admin@test.dev');
 insert into ctx values ('admin_home', public.create_household('Admin home'));
 select ok(public.is_app_admin(), 'the admin is recognised');
-select lives_ok($$ insert into public.invites (household_id, email, role) select id, 'brand-new@test.dev', 'owner' from ctx where key = 'admin_home' $$,
-  'the admin can invite a brand-new person, even as an owner');
+select lives_ok($$ insert into public.invites (household_id, email) select id, 'brand-new@test.dev' from ctx where key = 'admin_home' $$,
+  'the admin can invite a brand-new person as a member');
+select throws_ok($$ insert into public.invites (household_id, email, role) select id, 'other-new@test.dev', 'owner' from ctx where key = 'admin_home' $$,
+  null, null, 'a household invite can never make someone an owner of that household, even from the admin');
 
 select pg_temp.act_as('00000000-0000-0000-0000-0000000000b1', 'friend-owner@test.dev');
 insert into ctx values ('friend_home', public.create_household('Friend home'));
