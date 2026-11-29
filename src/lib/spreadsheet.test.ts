@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { InventoryItem } from './domain';
-import { parseDate, parseDelimited, rowsToDrafts } from './spreadsheet';
+import { parseDate, parseDelimited, readSpreadsheet, rowsToDrafts, UnreadableSpreadsheet } from './spreadsheet';
 
 const today = '2026-11-29';
 const sheet = readFileSync(new URL('./fixtures/freezer-inventory.csv', import.meta.url), 'utf8');
@@ -55,7 +55,21 @@ describe('dates', () => {
     ['Feb 30, 2026', null],
   ])('%s → %s', (cell, want) => expect(parseDate(cell, today)).toBe(want));
 
-  it('reads Excel date cells as the calendar day', () => expect(parseDate(new Date(Date.UTC(2026, 6, 4)), today)).toBe('2026-07-04'));
+});
+
+describe('Excel files', () => {
+  it('reads rows, numbers and date cells as the calendar day typed in Excel', async () => {
+    const bytes = readFileSync(new URL('./fixtures/freezer-inventory.xlsx', import.meta.url));
+    const rows = await readSpreadsheet(new File([bytes], 'freezer-inventory.xlsx'));
+    expect(rowsToDrafts(rows, [], today)).toEqual({
+      drafts: [
+        { kind: 'add', name: 'Whole chickens', quantity: 2, unit: 'item', category: 'poultry', frozenOn: '2026-04-01' },
+        { kind: 'add', name: 'Ribs', quantity: 1, unit: 'pack', category: 'meat', frozenOn: '2026-07-26' },
+      ],
+      undated: [],
+      skipped: [4],
+    });
+  });
 });
 
 describe('other layouts', () => {
@@ -74,6 +88,14 @@ describe('other layouts', () => {
   it('uses the spelling and unit of an item already in the freezer', () => {
     const have: InventoryItem[] = [{ id: 'i', freezerId: 'f', name: 'Ground Beef', category: 'meat', unit: 'pack', lots: [] }];
     expect(rowsToDrafts([['Item'], ['ground beef']], have, today).drafts[0]).toMatchObject({ name: 'Ground Beef', unit: 'pack', category: 'meat' });
+  });
+
+  it('reads a tab-separated file whose first row has a comma inside quotes', () => {
+    expect(parseDelimited('"Ribs, pork"\tJul 26, 2026\n')).toEqual([['Ribs, pork', 'Jul 26, 2026']]);
+  });
+
+  it('rejects old .xls files with an error the sheet can show', async () => {
+    await expect(readSpreadsheet(new File(['x'], 'freezer.xls'))).rejects.toBeInstanceOf(UnreadableSpreadsheet);
   });
 
   it('keeps quoted commas and line breaks inside a cell', () => {

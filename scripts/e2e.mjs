@@ -247,6 +247,25 @@ try {
   await viaLink.getByLabel('Household name').waitFor();
   console.log('ok  the link in Supabase\'s default invite email signs the person in');
 
+  await viaLink.getByLabel('Household name').fill('Cabin');
+  await viaLink.getByRole('button', { name: 'Create household' }).click();
+  await viaLink.getByText('Your freezer’s empty.').waitFor();
+  await viaLink.getByRole('button', { name: 'Import from file', exact: true }).last().click();
+  await viaLink.locator('input[type=file]').setInputFiles(new URL('../src/lib/fixtures/freezer-inventory.csv', import.meta.url).pathname);
+  await sheet(viaLink).getByText(/^39 items from freezer-inventory\.csv\./).waitFor();
+  await sheet(viaLink).getByText(/11 rows had no date/).waitFor();
+  const sausages = sheet(viaLink).getByTestId('draft').filter({ hasText: 'Italian sausage' });
+  assert.deepEqual(await sausages.locator('.fb-action__after').allTextContents(), ['→ 1', '→ 2', '→ 3'], 'repeat rows count the rows above');
+  await shot(viaLink, '6-import-review');
+  await viaLink.getByRole('button', { name: 'Import 39 items' }).click();
+  await sheet(viaLink).waitFor({ state: 'detached' });
+  assert.equal(await toast(viaLink).textContent(), 'Imported 39 items');
+  assert.equal(await viaLink.getByTestId('item-row').count(), 30, '39 rows land on 30 items');
+  assert.equal(await amountOf(viaLink, 'Italian sausage').textContent(), '3');
+  await viaLink.getByRole('button', { name: 'Undo' }).click();
+  await viaLink.getByText('Your freezer’s empty.').waitFor();
+  console.log('ok  a spreadsheet imports into an empty freezer after review, and one Undo takes it all back out');
+
   const desk = await signIn(browser, owner, { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 860 }, isMobile: false, hasTouch: false });
   await desk.waitForURL(home);
   await desk.getByRole('complementary', { name: 'Sidebar' }).getByText('Frostbox').waitFor();

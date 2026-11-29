@@ -8,7 +8,7 @@ import {
   type Category, type Draft, type InventoryItem, type Source, type Unit,
 } from '@/lib/domain';
 import { parseCommand, type Question } from '@/lib/parse';
-import { readSpreadsheet, rowsToDrafts } from '@/lib/spreadsheet';
+import { readSpreadsheet, rowsToDrafts, UnreadableSpreadsheet } from '@/lib/spreadsheet';
 
 export type VoiceMode = 'voice' | 'type' | 'add' | 'import';
 type Phase = 'listening' | 'typing' | 'review' | 'answer' | 'pick';
@@ -74,7 +74,7 @@ export function VoiceSheet({ mode, items, today, freezerName, onSave, onClose }:
       setEditing(null);
       setPhase('review');
     } catch (e) {
-      setError(e instanceof Error && e.message.includes('.xls') ? e.message : `Couldn’t read ${file.name}. Try saving it as .csv or .xlsx.`);
+      setError(e instanceof UnreadableSpreadsheet ? e.message : `Couldn’t read ${file.name}. Try saving it as .csv or .xlsx.`);
     }
   }
 
@@ -245,12 +245,12 @@ export function VoiceSheet({ mode, items, today, freezerName, onSave, onClose }:
             )}
             {unparsed.length > 0 && drafts.length > 0 && <p className="fb-sheet__perm">Didn’t catch {unparsed.map((u) => `“${u}”`).join(', ')}.</p>}
             {drafts.length === 0 ? (
-              <p className="fb-sheet__hint" style={{ margin: '0 0 var(--space-5)' }}>Didn’t catch that. Try “add two bags of peas”.</p>
+              <p className="fb-sheet__hint" style={{ margin: '0 0 var(--space-5)' }}>{imported ? 'Nothing left to import. Choose another file, or close this.' : 'Didn’t catch that. Try “add two bags of peas”.'}</p>
             ) : (
               <ul className="fb-sheet__actions">
                 {drafts.map((d, i) => (
                   <li key={i} className="fb-actionwrap" data-testid="draft">
-                    <ActionRow draft={d} items={items} today={today} problem={problems[i]} onEdit={() => setEditing(editing === i ? null : i)}
+                    <ActionRow draft={d} earlier={drafts.slice(0, i)} items={items} today={today} problem={problems[i]} onEdit={() => setEditing(editing === i ? null : i)}
                       onChoose={(itemId) => update(i, { itemId, lotId: null, choices: [] })} />
                     {editing === i && (
                       <EditDraft draft={d} items={items} today={today} onChange={(patch) => update(i, patch)} onDone={() => setEditing(null)}
@@ -280,15 +280,19 @@ export function VoiceSheet({ mode, items, today, freezerName, onSave, onClose }:
   );
 }
 
-function describe(d: Draft, items: InventoryItem[], today: string) {
+const nameKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** `earlier` is the drafts listed above this one, so a second add of the same item counts the first. */
+function describe(d: Draft, earlier: Draft[], items: InventoryItem[], today: string) {
   if (d.kind === 'add') {
-    const key = d.name.trim().toLowerCase().replace(/\s+/g, ' ');
-    const existing = items.find((i) => i.name.toLowerCase() === key && i.unit === d.unit);
-    const have = existing ? total(existing) : 0;
+    const key = nameKey(d.name);
+    const existing = items.find((i) => nameKey(i.name) === key && i.unit === d.unit);
+    const above = earlier.filter((e) => e.kind === 'add' && nameKey(e.name) === key && e.unit === d.unit);
+    const have = (existing ? total(existing) : 0) + above.reduce((n, e) => n + e.quantity, 0);
     const label = categoryOf(d.category).label;
     return {
       title: `Add ${formatNumber(d.quantity)}${unitWord(d.quantity, d.unit) ? ` ${unitWord(d.quantity, d.unit)}` : ''} · ${d.name.trim() || 'New item'}`,
-      note: [existing ? `${label} · matched existing item` : `New item · ${label}`, d.frozenOn !== today ? addedLabel(d.frozenOn, today) : null,
+      note: [existing ? `${label} · matched existing item` : above.length ? `${label} · same item as above` : `New item · ${label}`, d.frozenOn !== today ? addedLabel(d.frozenOn, today) : null,
         d.bestBy ? `Best by ${shortDate(d.bestBy, today)}` : null].filter(Boolean).join(' · '),
       after: have + d.quantity,
       warn: false,
@@ -307,10 +311,10 @@ function describe(d: Draft, items: InventoryItem[], today: string) {
   };
 }
 
-function ActionRow({ draft, items, today, problem, onEdit, onChoose }: {
-  draft: Draft; items: InventoryItem[]; today: string; problem: string | null; onEdit: () => void; onChoose: (id: string) => void;
+function ActionRow({ draft, earlier, items, today, problem, onEdit, onChoose }: {
+  draft: Draft; earlier: Draft[]; items: InventoryItem[]; today: string; problem: string | null; onEdit: () => void; onChoose: (id: string) => void;
 }) {
-  const v = describe(draft, items, today);
+  const v = describe(draft, earlier, items, today);
   const add = draft.kind === 'add';
   const choices = draft.kind === 'remove' ? draft.choices : [];
   return (
@@ -406,6 +410,7 @@ function problemWith(d: Draft, items: InventoryItem[], today: string): string | 
   if (!(d.quantity > 0)) return 'Amount must be more than zero.';
   if (d.kind === 'add') {
     if (!d.name.trim()) return 'Give it a name.';
+    if (d.name.trim().length > 80) return 'Name is too long. Keep it to 80 characters.';
     if (d.frozenOn > today) return 'The date it went in can’t be in the future.';
     return d.bestBy && d.bestBy < d.frozenOn ? 'Best-by can’t be before the day it went in.' : null;
   }

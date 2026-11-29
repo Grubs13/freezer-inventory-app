@@ -14,9 +14,9 @@ export type Imported = {
 /** Splits CSV or tab-separated text into rows. Handles quoted cells with commas, quotes and line breaks. */
 export function parseDelimited(text: string): string[][] {
   const body = text.replace(/^﻿/, '');
-  const firstLine = body.split(/\r?\n/, 1)[0];
-  const sep = (firstLine.match(/\t/g)?.length ?? 0) > (firstLine.match(/,/g)?.length ?? 0) ? '\t'
-    : (firstLine.match(/;/g)?.length ?? 0) > (firstLine.match(/,/g)?.length ?? 0) ? ';' : ',';
+  const firstLine = body.split(/\r?\n/, 1)[0].replace(/"[^"]*"/g, '');
+  const count = (c: string) => firstLine.split(c).length - 1;
+  const sep = count('\t') > 0 && count('\t') >= count(',') ? '\t' : count(';') > count(',') ? ';' : ',';
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
@@ -171,12 +171,15 @@ export function rowsToDrafts(rows: Cell[][], inventory: InventoryItem[], today: 
   return out;
 }
 
+/** A file the importer can't read, with a message for the person who chose it. */
+export class UnreadableSpreadsheet extends Error {}
+
 /** Reads an uploaded .csv, .tsv, .txt or .xlsx file into rows. */
 export async function readSpreadsheet(file: File): Promise<Cell[][]> {
   if (/\.xlsx$/i.test(file.name) || file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
     const { readSheet } = await import('read-excel-file/browser');
     return (await readSheet(file)) as Cell[][];
   }
-  if (/\.xls$/i.test(file.name)) throw new Error('Old .xls files can’t be read. Save it as .xlsx or .csv and try again.');
+  if (/\.(xls|numbers|ods)$/i.test(file.name)) throw new UnreadableSpreadsheet(`${file.name} is in a format the app can’t read. Save it as .xlsx or .csv and try again.`);
   return parseDelimited(await file.text());
 }
