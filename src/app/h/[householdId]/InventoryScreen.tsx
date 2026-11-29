@@ -73,7 +73,9 @@ export function InventoryScreen() {
           )}
         </div>
         <div className="screenhead__actions">
+          <span className="only-mobile"><IconButton icon="upload" label="Import from file" variant="secondary" onClick={() => openVoice('import')} /></span>
           <span className="only-mobile"><IconButton icon="plus" label="Add item" variant="secondary" onClick={() => openVoice('add')} /></span>
+          <span className="only-desktop"><Button icon="upload" onClick={() => openVoice('import')}>Import from file</Button></span>
           <span className="only-desktop"><Button icon="mic" onClick={() => openVoice('voice')}>Speak</Button></span>
           <span className="only-desktop"><Button variant="primary" icon="plus" onClick={() => openVoice('add')}>Add item</Button></span>
         </div>
@@ -98,8 +100,11 @@ export function InventoryScreen() {
         <div className="empty" style={{ marginTop: 'var(--space-6)' }}>
           <div className="empty__art"><Icon name="snowflake" size={28} /></div>
           <p className="t-heading">Your freezer’s empty.</p>
-          <p className="muted">Tap the mic and say what you put in.</p>
-          <Button variant="primary" size="lg" icon="plus" onClick={() => openVoice('add')}>Add item</Button>
+          <p className="muted">Tap the mic and say what you put in, or bring in a spreadsheet you already keep.</p>
+          <div className="row" style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
+            <Button variant="primary" size="lg" icon="plus" onClick={() => openVoice('add')}>Add item</Button>
+            <Button size="lg" icon="upload" onClick={() => openVoice('import')}>Import from file</Button>
+          </div>
         </div>
       ) : visible.length === 0 ? (
         <div className="empty" style={{ marginTop: 'var(--space-6)' }}><p className="muted">Nothing matches. Try another search or category.</p></div>

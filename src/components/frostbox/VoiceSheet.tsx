@@ -8,14 +8,18 @@ import {
   type Category, type Draft, type InventoryItem, type Source, type Unit,
 } from '@/lib/domain';
 import { parseCommand, type Question } from '@/lib/parse';
+import { readSpreadsheet, rowsToDrafts, UnreadableSpreadsheet } from '@/lib/spreadsheet';
 
-export type VoiceMode = 'voice' | 'type' | 'add';
-type Phase = 'listening' | 'typing' | 'review' | 'answer';
+export type VoiceMode = 'voice' | 'type' | 'add' | 'import';
+type Phase = 'listening' | 'typing' | 'review' | 'answer' | 'pick';
+type ImportInfo = { file: string; undated: string[]; skipped: number[] };
 
 type Props = {
   mode: VoiceMode;
   items: InventoryItem[];
   today: string;
+  /** Shown when the household has more than one freezer. */
+  freezerName?: string;
   onSave: (drafts: Draft[], source: Source) => Promise<string | null>;
   onClose: () => void;
 };
@@ -23,16 +27,18 @@ type Props = {
 const blankAdd = (today: string): Draft => ({ kind: 'add', name: '', quantity: 1, unit: 'pack', category: 'other', frozenOn: today });
 const MIC_NOTE_KEY = 'frostbox:mic-explained';
 
-export function VoiceSheet({ mode, items, today, onSave, onClose }: Props) {
+export function VoiceSheet({ mode, items, today, freezerName, onSave, onClose }: Props) {
   const speech = useSpeech();
-  const [phase, setPhase] = useState<Phase>(mode === 'add' ? 'review' : 'typing');
+  const [phase, setPhase] = useState<Phase>(mode === 'add' ? 'review' : mode === 'import' ? 'pick' : 'typing');
   const [transcript, setTranscript] = useState('');
   const [typed, setTyped] = useState('');
   const [drafts, setDrafts] = useState<Draft[]>(mode === 'add' ? [blankAdd(today)] : []);
   const [unparsed, setUnparsed] = useState<string[]>([]);
   const [question, setQuestion] = useState<Question | null>(null);
   const [editing, setEditing] = useState<number | null>(mode === 'add' ? 0 : null);
-  const [source, setSource] = useState<Source>(mode === 'add' ? 'manual' : 'voice');
+  const [source, setSource] = useState<Source>(mode === 'add' || mode === 'import' ? 'manual' : 'voice');
+  const [imported, setImported] = useState<ImportInfo | null>(null);
+  const [dragging, setDragging] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [explainMic, setExplainMic] = useState(false);
@@ -52,6 +58,24 @@ export function VoiceSheet({ mode, items, today, onSave, onClose }: Props) {
     setQuestion(null);
     setDrafts(result.drafts);
     setPhase('review');
+  }
+
+  async function importFile(file: File | undefined) {
+    if (!file) return;
+    setError('');
+    try {
+      const result = rowsToDrafts(await readSpreadsheet(file), items, today);
+      if (result.drafts.length === 0) {
+        setError(`Didn’t find any food in ${file.name}. Put one item per row, with the food in the first column.`);
+        return;
+      }
+      setDrafts(result.drafts);
+      setImported({ file: file.name, undated: result.undated, skipped: result.skipped });
+      setEditing(null);
+      setPhase('review');
+    } catch (e) {
+      setError(e instanceof UnreadableSpreadsheet ? e.message : `Couldn’t read ${file.name}. Try saving it as .csv or .xlsx.`);
+    }
   }
 
   function listen() {
@@ -102,7 +126,7 @@ export function VoiceSheet({ mode, items, today, onSave, onClose }: Props) {
   }
 
   const update = (i: number, patch: Partial<Draft>) => setDrafts((l) => l.map((d, j) => (j === i ? ({ ...d, ...patch } as Draft) : d)));
-  const problems = drafts.map((d) => problemWith(d, items));
+  const problems = drafts.map((d) => problemWith(d, items, today));
   const ready = drafts.length > 0 && problems.every((p) => !p);
 
   async function save() {
@@ -117,11 +141,13 @@ export function VoiceSheet({ mode, items, today, onSave, onClose }: Props) {
     phase === 'listening' ? <><Wave className="fb-wave--inline" />Listening…</>
       : phase === 'typing' ? <><Icon name="note" size={14} />Type or dictate</>
         : phase === 'answer' ? <><Icon name="search" size={14} />In this freezer</>
-          : <><Icon name="check" size={14} />{mode === 'add' && !transcript ? 'Add item' : 'Review changes'}</>;
+          : phase === 'pick' ? <><Icon name="upload" size={14} />Import from file</>
+            : <><Icon name="check" size={14} />{mode === 'import' ? `Review import${freezerName ? ` into ${freezerName}` : ''}` : mode === 'add' && !transcript ? 'Add item' : 'Review changes'}</>;
+  const label = mode === 'add' ? 'Add item' : mode === 'import' ? 'Import from file' : 'Voice input';
 
   return (
     <div className="fb-scrim" onClick={close}>
-      <div className="fb-sheet" role="dialog" aria-modal="true" aria-label={mode === 'add' ? 'Add item' : 'Voice input'} onClick={(e) => e.stopPropagation()}>
+      <div className="fb-sheet" role="dialog" aria-modal="true" aria-label={label} onClick={(e) => e.stopPropagation()}>
         <div className="fb-sheet__grip" aria-hidden />
         <div className="fb-sheet__head">
           <div className="fb-sheet__eyebrow" aria-live="polite">{eyebrow}</div>
@@ -154,6 +180,27 @@ export function VoiceSheet({ mode, items, today, onSave, onClose }: Props) {
               <Button type="submit" variant="primary" size="lg" block disabled={!typed.trim()}>Review</Button>
             </div>
           </form>
+        )}
+
+        {phase === 'pick' && (
+          <div className="fb-sheet__type">
+            <p className="fb-sheet__hint" style={{ margin: 0 }}>Bring in what’s already in {freezerName ?? 'your freezer'} from a spreadsheet.</p>
+            <label className={cx('fb-drop', dragging && 'is-over')}
+              onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
+              onDrop={(e) => { e.preventDefault(); setDragging(false); void importFile(e.dataTransfer.files[0]); }}>
+              <input type="file" className="sr-only" accept=".csv,.tsv,.txt,.xlsx,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ''; }} />
+              <Icon name="upload" size={24} />
+              <span className="fb-drop__title">Choose a spreadsheet</span>
+              <span className="t-caption muted">.csv or .xlsx · or drop it here</span>
+            </label>
+            {error && <p className="fb-sheet__error" role="alert">{error}</p>}
+            <div className="fb-sheet__perm">
+              One item per row. The first column is the food, like “3 packs ground beef”, and the second is the date it went in, like “Oct 19, 2026”.
+              Columns named Quantity, Unit, Category or Best by are read too. Nothing saves until you review it.
+              From Google Sheets, use File, Download, .csv.
+            </div>
+          </div>
         )}
 
         {phase === 'answer' && question && (
@@ -189,14 +236,21 @@ export function VoiceSheet({ mode, items, today, onSave, onClose }: Props) {
         {phase === 'review' && (
           <>
             {transcript && <p className="fb-sheet__transcript">“{transcript}”</p>}
+            {imported && (
+              <div className="fb-sheet__perm" style={{ marginTop: 'var(--space-3)' }}>
+                <b>{drafts.length} {drafts.length === 1 ? 'item' : 'items'} from {imported.file}.</b> Tap any item to fix it.
+                {imported.undated.length > 0 && <> {imported.undated.length === 1 ? '1 row had' : `${imported.undated.length} rows had`} no date we could read, so {imported.undated.length === 1 ? 'it goes' : 'they go'} in as today.</>}
+                {imported.skipped.length > 0 && <> Skipped {imported.skipped.length === 1 ? 'row' : 'rows'} {imported.skipped.join(', ')}, with no food named.</>}
+              </div>
+            )}
             {unparsed.length > 0 && drafts.length > 0 && <p className="fb-sheet__perm">Didn’t catch {unparsed.map((u) => `“${u}”`).join(', ')}.</p>}
             {drafts.length === 0 ? (
-              <p className="fb-sheet__hint" style={{ margin: '0 0 var(--space-5)' }}>Didn’t catch that. Try “add two bags of peas”.</p>
+              <p className="fb-sheet__hint" style={{ margin: '0 0 var(--space-5)' }}>{imported ? 'Nothing left to import. Choose another file, or close this.' : 'Didn’t catch that. Try “add two bags of peas”.'}</p>
             ) : (
               <ul className="fb-sheet__actions">
                 {drafts.map((d, i) => (
                   <li key={i} className="fb-actionwrap" data-testid="draft">
-                    <ActionRow draft={d} items={items} today={today} problem={problems[i]} onEdit={() => setEditing(editing === i ? null : i)}
+                    <ActionRow draft={d} earlier={drafts.slice(0, i)} items={items} today={today} problem={problems[i]} onEdit={() => setEditing(editing === i ? null : i)}
                       onChoose={(itemId) => update(i, { itemId, lotId: null, choices: [] })} />
                     {editing === i && (
                       <EditDraft draft={d} items={items} today={today} onChange={(patch) => update(i, patch)} onDone={() => setEditing(null)}
@@ -210,11 +264,12 @@ export function VoiceSheet({ mode, items, today, onSave, onClose }: Props) {
               <Button variant="ghost" size="sm" icon="plus" onClick={() => { setDrafts((l) => [...l, blankAdd(today)]); setEditing(drafts.length); }}>Add another item</Button>
             )}
             {error && <p className="fb-sheet__error" role="alert">{error}</p>}
-            <div className="fb-sheet__foot" style={{ marginTop: 'var(--space-3)' }}>
-              {mode !== 'add' || transcript ? <Button size="lg" icon="mic" onClick={sayAgain}>Say again</Button> : <Button size="lg" onClick={close}>Cancel</Button>}
+            <div className={cx('fb-sheet__foot', mode === 'import' && 'fb-sheet__foot--sticky')} style={{ marginTop: 'var(--space-3)' }}>
+              {mode === 'import' ? <Button size="lg" icon="upload" onClick={() => { setError(''); setImported(null); setDrafts([]); setPhase('pick'); }}>Other file</Button>
+                : mode !== 'add' || transcript ? <Button size="lg" icon="mic" onClick={sayAgain}>Say again</Button> : <Button size="lg" onClick={close}>Cancel</Button>}
               {drafts.length > 0 && (
                 <Button variant="primary" size="lg" block disabled={!ready || saving} onClick={save}>
-                  {saving ? 'Saving…' : `Save ${drafts.length} ${drafts.length === 1 ? 'change' : 'changes'}`}
+                  {saving ? 'Saving…' : mode === 'import' ? `Import ${drafts.length} ${drafts.length === 1 ? 'item' : 'items'}` : `Save ${drafts.length} ${drafts.length === 1 ? 'change' : 'changes'}`}
                 </Button>
               )}
             </div>
@@ -225,15 +280,19 @@ export function VoiceSheet({ mode, items, today, onSave, onClose }: Props) {
   );
 }
 
-function describe(d: Draft, items: InventoryItem[], today: string) {
+const nameKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** `earlier` is the drafts listed above this one, so a second add of the same item counts the first. */
+function describe(d: Draft, earlier: Draft[], items: InventoryItem[], today: string) {
   if (d.kind === 'add') {
-    const key = d.name.trim().toLowerCase().replace(/\s+/g, ' ');
-    const existing = items.find((i) => i.name.toLowerCase() === key && i.unit === d.unit);
-    const have = existing ? total(existing) : 0;
+    const key = nameKey(d.name);
+    const existing = items.find((i) => nameKey(i.name) === key && i.unit === d.unit);
+    const above = earlier.filter((e) => e.kind === 'add' && nameKey(e.name) === key && e.unit === d.unit);
+    const have = (existing ? total(existing) : 0) + above.reduce((n, e) => n + e.quantity, 0);
     const label = categoryOf(d.category).label;
     return {
       title: `Add ${formatNumber(d.quantity)}${unitWord(d.quantity, d.unit) ? ` ${unitWord(d.quantity, d.unit)}` : ''} · ${d.name.trim() || 'New item'}`,
-      note: [existing ? `${label} · matched existing item` : `New item · ${label}`, d.frozenOn !== today ? addedLabel(d.frozenOn, today) : null,
+      note: [existing ? `${label} · matched existing item` : above.length ? `${label} · same item as above` : `New item · ${label}`, d.frozenOn !== today ? addedLabel(d.frozenOn, today) : null,
         d.bestBy ? `Best by ${shortDate(d.bestBy, today)}` : null].filter(Boolean).join(' · '),
       after: have + d.quantity,
       warn: false,
@@ -252,10 +311,10 @@ function describe(d: Draft, items: InventoryItem[], today: string) {
   };
 }
 
-function ActionRow({ draft, items, today, problem, onEdit, onChoose }: {
-  draft: Draft; items: InventoryItem[]; today: string; problem: string | null; onEdit: () => void; onChoose: (id: string) => void;
+function ActionRow({ draft, earlier, items, today, problem, onEdit, onChoose }: {
+  draft: Draft; earlier: Draft[]; items: InventoryItem[]; today: string; problem: string | null; onEdit: () => void; onChoose: (id: string) => void;
 }) {
-  const v = describe(draft, items, today);
+  const v = describe(draft, earlier, items, today);
   const add = draft.kind === 'add';
   const choices = draft.kind === 'remove' ? draft.choices : [];
   return (
@@ -347,10 +406,12 @@ function EditDraft({ draft: d, items, today, onChange, onDone, onDrop }: {
   );
 }
 
-function problemWith(d: Draft, items: InventoryItem[]): string | null {
+function problemWith(d: Draft, items: InventoryItem[], today: string): string | null {
   if (!(d.quantity > 0)) return 'Amount must be more than zero.';
   if (d.kind === 'add') {
     if (!d.name.trim()) return 'Give it a name.';
+    if (d.name.trim().length > 80) return 'Name is too long. Keep it to 80 characters.';
+    if (d.frozenOn > today) return 'The date it went in can’t be in the future.';
     return d.bestBy && d.bestBy < d.frozenOn ? 'Best-by can’t be before the day it went in.' : null;
   }
   const item = items.find((i) => i.id === d.itemId);
