@@ -91,6 +91,20 @@ const row = (page, name) => page.getByTestId('item-row').filter({ has: page.getB
 const amountOf = (page, name) => row(page, name).locator('.fb-stepper__val');
 const toast = (page) => page.getByRole('status').filter({ hasText: /./ }).locator('.fb-toast__text');
 
+/** Whatever pokes past the edge of a visible list or table, or makes the page scroll sideways. */
+const overflow = (page) => page.evaluate(() => {
+  const out = document.documentElement.scrollWidth > innerWidth ? ['page scrolls sideways'] : [];
+  for (const box of document.querySelectorAll('.fb-list, .fb-table-wrap')) {
+    if (!box.offsetParent) continue;
+    const edge = box.getBoundingClientRect().right;
+    for (const el of box.querySelectorAll('.fb-item, .fb-stepper, td')) {
+      const past = el.getBoundingClientRect().right - edge;
+      if (past > 0.5) out.push(`${el.textContent.trim().slice(0, 30)}: ${Math.round(past)}px past`);
+    }
+  }
+  return out.slice(0, 3);
+});
+
 const browser = await chromium.launch();
 try {
   const ownerInvitedAt = Date.now() - 1000;
@@ -262,6 +276,13 @@ try {
   assert.equal(await toast(viaLink).textContent(), 'Imported 39 items');
   assert.equal(await viaLink.getByTestId('item-row').count(), 30, '39 rows land on 30 items');
   assert.equal(await amountOf(viaLink, 'Italian sausage').textContent(), '3');
+  const phoneSize = viaLink.viewportSize();
+  for (const width of [640, 760, 1023, 1024, 1280]) {
+    await viaLink.setViewportSize({ width, height: 900 });
+    assert.deepEqual(await overflow(viaLink), [], `nothing spills out of the list or table at ${width}px`);
+  }
+  await viaLink.setViewportSize(phoneSize);
+  console.log('ok  long item names stay inside the list and table from tablet to desktop widths');
   await viaLink.getByRole('button', { name: 'Undo' }).click();
   await viaLink.getByText('Your freezer’s empty.').waitFor();
   console.log('ok  a spreadsheet imports into an empty freezer after review, and one Undo takes it all back out');
