@@ -19,7 +19,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .only-desktop { display: none !important; }
 
 @media (min-width: 1024px) {
-  .shell { display: grid; grid-template-columns: 240px 1fr; }
+  .shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); }
   .shell__side { display: flex; position: sticky; top: 0; height: 100dvh; flex-direction: column; gap: var(--space-1); padding: var(--space-5) var(--space-3); background: var(--surface); border-right: 1px solid var(--line); }
   .shell__main { width: 100%; padding: var(--space-8); }
   .shell__tabs, .only-mobile { display: none !important; }
@@ -73,7 +73,7 @@ input, select, textarea { font: inherit; color: inherit; }
 
 /* Lists: two columns on tablets */
 @media (min-width: 640px) and (max-width: 1023px) {
-  .fb-list:has(> .fb-item) { display: grid; grid-template-columns: 1fr 1fr; }
+  .fb-list:has(> .fb-item) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fb-list > .fb-item + .fb-item { border-top: 0; }
   .fb-list > .fb-item:nth-child(n + 3) { border-top: 1px solid var(--line); }
   .fb-list > .fb-item:nth-child(odd) { border-right: 1px solid var(--line); }
@@ -86,6 +86,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .fb-item__chev { display: grid; place-items: center; }
 .fb-item__main { display: block; }
 .fb-table tr.is-clickable { cursor: pointer; }
+.fb-stepper__val, .fb-badge { white-space: nowrap; }
 .fb-table__name a { color: var(--ink); }
 .fb-table__name a:hover { color: var(--frost); }
 
