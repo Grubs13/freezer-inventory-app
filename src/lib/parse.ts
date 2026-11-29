@@ -35,12 +35,12 @@ const UNIT_WORDS: Record<string, Unit> = {
 
 const CATEGORY_KEYWORDS: [Category, string[]][] = [
   ['desserts', ['ice cream', 'popsicle', 'sorbet', 'gelato', 'cake', 'pie crust', 'cookie dough', 'cheesecake', 'ice pop', 'frozen yogurt']],
-  ['frozen_meals', ['pizza', 'lasagna', 'burrito', 'nugget', 'tender', 'pot pie', 'enchilada', 'casserole', 'tv dinner', 'meal', 'soup', 'chili', 'stew', 'dumpling', 'potsticker', 'pierogi', 'ravioli', 'pierogy', 'mac and cheese', 'egg roll', 'taquito', 'fry', 'tot', 'hash brown', 'waffle', 'leftover']],
+  ['frozen_meals', ['pizza', 'lasagna', 'burrito', 'nugget', 'tender', 'pot pie', 'enchilada', 'casserole', 'tv dinner', 'meal', 'soup', 'chili', 'stew', 'dumpling', 'potsticker', 'pot sticker', 'sauce', 'marinara', 'ragu', 'pasta', 'butter chicken', 'beef burgundy', 'rouladen', 'pierogi', 'ravioli', 'pierogy', 'mac and cheese', 'egg roll', 'taquito', 'fry', 'tot', 'hash brown', 'waffle', 'leftover']],
   ['seafood', ['fish', 'salmon', 'shrimp', 'tilapia', 'cod', 'tuna', 'crab', 'lobster', 'scallop', 'halibut', 'mahi', 'walleye', 'perch', 'trout']],
   ['poultry', ['chicken', 'turkey', 'duck', 'thigh', 'drumstick', 'wing', 'breast', 'goose', 'pheasant', 'quail']],
   ['meat', ['beef', 'pork', 'steak', 'ground', 'roast', 'rib', 'chop', 'brisket', 'sausage', 'bacon', 'ham', 'venison', 'lamb', 'burger', 'patty', 'hot dog', 'bratwurst', 'brat', 'meatball', 'tenderloin', 'loin', 'elk', 'bison']],
   ['vegetables', ['pea', 'corn', 'broccoli', 'bean', 'carrot', 'spinach', 'vegetable', 'veggie', 'mixed veg', 'cauliflower', 'okra', 'edamame', 'pepper', 'onion', 'squash', 'kale', 'brussel sprout']],
-  ['fruit', ['berry', 'strawberry', 'blueberry', 'raspberry', 'blackberry', 'mango', 'peach', 'banana', 'cherry', 'pineapple', 'fruit', 'grape']],
+  ['fruit', ['berry', 'strawberry', 'blueberry', 'raspberry', 'blackberry', 'mango', 'peach', 'banana', 'cherry', 'pineapple', 'fruit', 'grape', 'rhubarb']],
   ['baked_goods', ['bread', 'bun', 'roll', 'bagel', 'muffin', 'tortilla', 'biscuit', 'croissant', 'pastry', 'dough', 'pita', 'english muffin']],
 ];
 
@@ -136,6 +136,29 @@ function readClause(raw: string): Clause {
     s = s.slice(0, from.index).trim();
   }
   return { intent, quantity, unit, name: s, when };
+}
+
+const CELL_NUMBERS = /^(\d+(?:\.\d+)?|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen)\b\s*(?:x\b\s*)?/i;
+const SIZE = /^(large|small|medium|big|little|mini|huge|xl)\s+/i;
+
+/** Reads a spreadsheet cell such as "3 packs frozen rhubarb" or "1 large marinara". Keeps the name's own capitals. */
+export function readItemText(raw: string): { quantity: number | null; unit: Unit | null; name: string } {
+  let s = raw.replace(/\s+/g, ' ').trim();
+  let quantity: number | null = null;
+  const q = s.match(CELL_NUMBERS);
+  if (q && s.length > q[0].length) {
+    quantity = /^\d/.test(q[1]) ? Number(q[1]) : NUMBER_WORDS[q[1].toLowerCase()];
+    s = s.slice(q[0].length);
+  }
+  let unit: Unit | null = null;
+  const first = s.split(' ')[0].toLowerCase();
+  if (UNIT_WORDS[first] && s.includes(' ')) {
+    unit = UNIT_WORDS[first];
+    s = s.slice(first.length).trim().replace(/^of\s+/i, '');
+  }
+  const size = s.match(SIZE);
+  if (size && s.length > size[0].length) s = `${s.slice(size[0].length)} (${size[1].toLowerCase()})`;
+  return { quantity, unit, name: capitalize(s) };
 }
 
 function readQuantity(s: string): { value: number; length: number } | null {
