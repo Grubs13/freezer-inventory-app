@@ -198,7 +198,7 @@ export function InventoryTable({ rows, onQtyChange, onLotQtyChange, disabled }: 
       <table className="fb-table">
         <thead>
           <tr>
-            <th>Item</th><th>Category</th><th>Added</th><th>Status</th><th className="is-num">Quantity</th><th aria-label="Actions" />
+            <th>Item</th><th className="fb-table__cat">Category</th><th>Added</th><th>Status</th><th className="is-num">Quantity</th><th aria-label="Actions" />
           </tr>
         </thead>
         <tbody>
@@ -221,7 +221,7 @@ export function InventoryTable({ rows, onQtyChange, onLotQtyChange, disabled }: 
                       {multi && <span className="fb-table__lots">{r.lots.length} packs</span>}
                     </div>
                   </td>
-                  <td className="is-muted">{r.category}</td>
+                  <td className="is-muted fb-table__cat">{r.category}</td>
                   <td className="is-muted">{r.added}</td>
                   <td><Badge tone={r.status} dot /></td>
                   <td className="is-num">
@@ -238,7 +238,7 @@ export function InventoryTable({ rows, onQtyChange, onLotQtyChange, disabled }: 
                         {l.source === 'voice' && <span className="fb-table__lotnote">Added by voice</span>}
                       </div>
                     </td>
-                    <td className="is-muted">{l.bestBy ? `Best by ${l.bestBy}${l.bestBySet ? ' (set by you)' : ''}` : ''}</td>
+                    <td className="is-muted fb-table__cat">{l.bestBy ? `Best by ${l.bestBy}${l.bestBySet ? ' (set by you)' : ''}` : ''}</td>
                     <td className="is-muted">{l.added.replace(/^Added /, '')}</td>
                     <td><Badge tone={l.status} dot /></td>
                     <td className="is-num">
