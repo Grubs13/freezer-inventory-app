@@ -91,6 +91,20 @@ const row = (page, name) => page.getByTestId('item-row').filter({ has: page.getB
 const amountOf = (page, name) => row(page, name).locator('.fb-stepper__val');
 const toast = (page) => page.getByRole('status').filter({ hasText: /./ }).locator('.fb-toast__text');
 
+/** Whatever pokes past the edge of a visible list or table, or makes the page scroll sideways. */
+const overflow = (page) => page.evaluate(() => {
+  const out = document.documentElement.scrollWidth > innerWidth ? ['page scrolls sideways'] : [];
+  for (const box of document.querySelectorAll('.fb-list, .fb-table-wrap')) {
+    if (!box.offsetParent) continue;
+    const edge = box.getBoundingClientRect().right;
+    for (const el of box.querySelectorAll('.fb-item, .fb-stepper, td')) {
+      const past = el.getBoundingClientRect().right - edge;
+      if (past > 0.5) out.push(`${el.textContent.trim().slice(0, 30)}: ${Math.round(past)}px past`);
+    }
+  }
+  return out.slice(0, 3);
+});
+
 const browser = await chromium.launch();
 try {
   const ownerInvitedAt = Date.now() - 1000;
@@ -105,6 +119,9 @@ try {
   console.log('ok  uninvited emails cannot sign in');
 
   const me = await acceptInviteLink(browser, owner, ownerInvitedAt);
+  const { data: listed } = await admin.auth.admin.listUsers({ perPage: 1000 });
+  const ownerId = listed.users.find((u) => u.email === owner).id;
+  assert.equal((await admin.from('app_admins').insert({ user_id: ownerId })).error, null, 'the first owner is made the app admin');
   await me.getByLabel('Household name').fill('Home');
   await me.getByRole('button', { name: 'Create household' }).click();
   await me.waitForURL(/\/h\/[^/]+$/);
@@ -232,17 +249,29 @@ try {
 
   await me.goto(`${home}/settings`);
   const memberInvitedAt = Date.now() - 1000;
-  await me.getByLabel('Invite someone').fill(member);
+  await me.getByLabel('Add a member to Home').fill(member);
   await me.getByRole('button', { name: 'Send invite' }).click();
   await me.getByText(`Invite sent to ${member}.`).waitFor();
   await shot(me, '4-settings');
   console.log('ok  owner invites a member by email');
 
+  const newOwner = `new-owner-${run}@test.dev`;
+  const newOwnerInvitedAt = Date.now() - 1000;
+  await me.getByLabel('Invite someone new to Frostbox').fill(newOwner);
+  await me.getByRole('button', { name: 'Invite as a new owner' }).click();
+  await me.getByText(`Invite sent to ${newOwner}.`, { exact: false }).waitFor();
+  const fresh = await acceptInviteLink(browser, newOwner, newOwnerInvitedAt);
+  await fresh.getByText('Create your household').waitFor();
+  assert.equal(await fresh.getByRole('link', { name: 'Home' }).count(), 0, 'the new owner does not see the inviter\'s household');
+  assert.equal((await fresh.goto(home)).status(), 404, 'the new owner cannot open the inviter\'s household');
+  console.log('ok  a new owner starts with a fresh account and cannot see the inviter\'s household');
+
   const them = await acceptInviteLink(browser, member, memberInvitedAt);
   await them.waitForURL(home);
   assert.equal(await amountOf(them, 'Frozen pizzas').textContent(), '2');
   await them.goto(`${home}/settings`);
-  assert.equal(await them.getByLabel('Invite someone').count(), 0, 'members do not see the invite form');
+  assert.equal(await them.getByLabel(/Add a member to/).count(), 0, 'members do not see the invite form');
+  assert.equal(await them.getByLabel('Invite someone new to Frostbox').count(), 0, 'members do not see the new-owner form');
   await them.goto(home);
   console.log('ok  invited member joins and sees the same freezer');
 
@@ -262,6 +291,19 @@ try {
   await outsider.goto(`${home}/activity`);
   assert.equal(await outsider.getByText(/Ground turkey/).count(), 0, 'stranger sees no activity from another household');
   console.log('ok  a different household cannot open yours');
+
+  await outsider.goto(`${new URL(outsider.url()).origin}/?all=1`);
+  await outsider.getByRole('navigation', { name: 'Your households' }).getByRole('link', { name: 'Friend house' }).click();
+  await outsider.waitForURL(/\/h\/[^/]+$/);
+  await outsider.goto(`${outsider.url()}/settings`);
+  assert.equal(await outsider.getByLabel('Role').count(), 0, 'non-admin owners get no role choice');
+  await outsider.getByLabel('Add a member').fill(`newcomer-${run}@test.dev`);
+  await outsider.getByRole('button', { name: 'Add member' }).click();
+  await outsider.getByText(/There’s no Frostbox account for newcomer-/).waitFor();
+  await outsider.getByLabel('Add a member').fill(member);
+  await outsider.getByRole('button', { name: 'Add member' }).click();
+  await outsider.getByText(`Added ${member}.`).waitFor();
+  console.log('ok  a non-admin owner can add existing users as members but cannot bring in new people');
 
   await me.goto(`${home}/activity`);
   await me.getByText(/by voice/).first().waitFor();
@@ -291,6 +333,13 @@ try {
   assert.equal(await toast(viaLink).textContent(), 'Imported 39 items');
   assert.equal(await viaLink.getByTestId('item-row').count(), 30, '39 rows land on 30 items');
   assert.equal(await amountOf(viaLink, 'Italian sausage').textContent(), '3');
+  const phoneSize = viaLink.viewportSize();
+  for (const width of [640, 760, 1023, 1024, 1280]) {
+    await viaLink.setViewportSize({ width, height: 900 });
+    assert.deepEqual(await overflow(viaLink), [], `nothing spills out of the list or table at ${width}px`);
+  }
+  await viaLink.setViewportSize(phoneSize);
+  console.log('ok  long item names stay inside the list and table from tablet to desktop widths');
   await viaLink.getByRole('button', { name: 'Undo' }).click();
   await viaLink.getByText('Your freezer’s empty.').waitFor();
   console.log('ok  a spreadsheet imports into an empty freezer after review, and one Undo takes it all back out');

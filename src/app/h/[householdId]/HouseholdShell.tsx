@@ -142,7 +142,7 @@ export function HouseholdShell({ household, freezers, initialItems, children }: 
   const tabs: Tab[] = [
     { id: 'inventory', label: 'Inventory', icon: 'freezer', href: base },
     { id: 'activity', label: 'Activity', icon: 'clock', href: `${base}/activity` },
-    { id: 'households', label: 'Households', icon: 'layers', href: '/?all=1' },
+    { id: 'households', label: 'Households', icon: 'layers', href: `/?all=1&from=${household.id}` },
     { id: 'settings', label: 'Settings', icon: 'settings', href: `${base}/settings` },
   ];
   const active = pathname.startsWith(`${base}/activity`) ? 'activity' : pathname.startsWith(`${base}/settings`) ? 'settings' : 'inventory';
