@@ -43,10 +43,25 @@ export function toActions(drafts: Draft[]): Action[] {
   );
 }
 
-/** Set or clear one pack's best-by date. Null goes back to the category default. */
-export async function setBestBy(supabase: SupabaseClient, lotId: string, best: string | null): Promise<string | null> {
-  const { error } = await supabase.from('lots').update({ best_by: best }).eq('id', lotId);
-  return error ? (error.code === '23514' ? 'Best-by can’t be before the day it went in.' : error.message) : null;
+export type ItemPatch = { name?: string; category?: Category; unit?: Unit; freezer_id?: string };
+export type PackPatch = { frozen_on?: string; best_by?: string | null };
+
+/** Correct an item's name, category, unit or freezer. Resolves to an error message or null. */
+export async function editItem(supabase: SupabaseClient, itemId: string, patch: ItemPatch): Promise<string | null> {
+  const { error } = await supabase.from('items').update(patch).eq('id', itemId);
+  if (!error) return null;
+  if (error.code === '23505') return 'That freezer already has an item with this name and unit.';
+  if (error.code === '23514') return 'Names need 1 to 80 characters.';
+  return error.message;
+}
+
+/** Correct one pack's date in, or set its best-by. A null best-by goes back to the category default. */
+export async function editPack(supabase: SupabaseClient, lotId: string, patch: PackPatch): Promise<string | null> {
+  const { error } = await supabase.from('lots').update(patch).eq('id', lotId);
+  if (!error) return null;
+  if (error.code === '23505') return 'Another pack of this item went in that day.';
+  if (error.code === '23514') return 'Best-by can’t be before the day it went in.';
+  return error.message;
 }
 
 export async function apply(supabase: SupabaseClient, freezerId: string, actions: Action[], source: Source): Promise<Applied> {

@@ -80,6 +80,13 @@ input, select, textarea { font: inherit; color: inherit; }
 .fb-item__main { display: block; }
 .fb-table tr.is-clickable { cursor: pointer; }
 .fb-stepper__val, .fb-badge { white-space: nowrap; }
+/* The item column takes the width the other columns leave, so a long name truncates instead of pushing the table past its edge. */
+.fb-table td:first-child { width: 100%; max-width: 0; }
+.fb-table__item { min-width: 0; }
+.fb-table__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-table td:not(:first-child), .fb-table__lots { white-space: nowrap; }
+/* Each row's tile already shows its category, so the column goes first when the sidebar leaves the table short of room. */
+@media (max-width: 1199px) { .fb-table__cat { display: none; } }
 .fb-table__name a { color: var(--ink); }
 .fb-table__name a:hover { color: var(--frost); }
 
@@ -150,7 +157,8 @@ details > summary::-webkit-details-marker { display: none; }
 .detailhead { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-2) 0 var(--space-4); }
 .fb-lot { flex-wrap: wrap; }
 .fb-lot__bestby { justify-self: start; display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0; border: 0; background: none; color: var(--frost); font-size: 12px; line-height: 16px; cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--frost) 35%, transparent); text-underline-offset: 2px; text-align: left; max-width: 100%; }
-.fb-lot__bestby:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.fb-lot__fix { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; text-decoration: underline dotted; text-decoration-color: var(--ink-muted); text-underline-offset: 3px; }
+.fb-lot__bestby:focus-visible, .fb-lot__fix:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .fb-lot__edit { flex-basis: 100%; display: grid; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-sunken); }
 .detailhead .fb-item__tile { width: 48px; height: 48px; font-size: 15px; }
 .fb-history .fb-history__op { flex: none; }
