@@ -156,10 +156,10 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
   const tabs: Tab[] = [
     { id: 'inventory', label: 'Inventory', icon: 'freezer', href: base },
     { id: 'activity', label: 'Activity', icon: 'clock', href: `${base}/activity` },
-    { id: 'households', label: 'Households', icon: 'layers', href: `/?all=1&from=${household.id}` },
+    { id: 'households', label: 'Households', icon: 'layers', href: `${base}/households` },
     { id: 'settings', label: 'Settings', icon: 'settings', href: `${base}/settings` },
   ];
-  const active = pathname.startsWith(`${base}/activity`) ? 'activity' : pathname.startsWith(`${base}/settings`) ? 'settings' : 'inventory';
+  const active = tabs.find((t) => t.href !== base && pathname.startsWith(t.href))?.id ?? 'inventory';
 
   const value: Household = { household, freezers, freezer, setFreezerId, items: shown, inFreezer, today, busy, change, fixItem, fixPack, openVoice: setVoice };
 

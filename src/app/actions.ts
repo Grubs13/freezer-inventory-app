@@ -19,7 +19,10 @@ export async function createHousehold(form: FormData) {
     p_name: text(form, 'name') || 'Home',
     p_freezer_name: text(form, 'freezer') || 'Deep freeze',
   });
-  if (error) redirect(`/?error=${encodeURIComponent(error.message)}`);
+  if (error) {
+    const from = text(form, 'from');
+    redirect(`${from ? `/h/${encodeURIComponent(from)}/households` : '/'}?error=${encodeURIComponent(error.message)}`);
+  }
   redirect(`/h/${data}`);
 }
 
