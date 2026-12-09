@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { createHousehold, signOut } from './actions';
+import { createHousehold, signOut } from '../actions';
+import { LinkPending } from '@/components/frostbox/LinkPending';
 import { Icon, Mark } from '@/components/frostbox/ui';
 import { requireUser } from '@/lib/supabase/server';
 
@@ -29,7 +30,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ a
         <nav className="fb-list" aria-label="Your households">
           {list.map((h) => (
             <Link key={h.id} href={`/h/${h.id}`} className="linkrow">
-              {h.name}<Icon name="chevronRight" size={16} />
+              {h.name}<LinkPending />
             </Link>
           ))}
         </nav>
