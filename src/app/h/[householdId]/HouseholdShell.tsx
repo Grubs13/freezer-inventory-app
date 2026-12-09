@@ -70,15 +70,24 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
     setPref(freezerCookie(household.id), id);
   }, [household.id]);
 
+  const loads = useRef(0);
+  /** Reloads the list. When reloads overlap, only the newest one's result is kept. */
   const refresh = useCallback(async () => {
+    const load = ++loads.current;
     const next = await loadInventory(supabase, household.id);
-    startTransition(() => setItems(next));
+    if (load === loads.current) startTransition(() => setItems(next));
   }, [supabase, household.id]);
 
   useEffect(() => {
+    // One save can insert a movement per pack, so a burst of events becomes one reload.
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => {
+      clearTimeout(pending);
+      pending = setTimeout(() => void refresh(), 300);
+    };
     const channel = supabase
       .channel(`movements:${household.id}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'movements', filter: `household_id=eq.${household.id}` }, () => void refresh())
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'movements', filter: `household_id=eq.${household.id}` }, soon)
       .subscribe();
     const onFocus = () => {
       setToday(localToday());
@@ -86,6 +95,7 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
     };
     window.addEventListener('focus', onFocus);
     return () => {
+      clearTimeout(pending);
       void supabase.removeChannel(channel);
       window.removeEventListener('focus', onFocus);
     };
