@@ -258,10 +258,16 @@ export function InventoryTable({ rows, onQtyChange, onLotQtyChange, disabled }: 
 
 export type Tab = { id: string; label: string; icon: IconName; href: string };
 
-export function TabBar({ items, active, onVoice, voiceState }: { items: Tab[]; active: string; onVoice?: () => void; voiceState?: VoiceState }) {
+export function TabBar({ items, active, onSelect, onVoice, voiceState }: {
+  items: Tab[];
+  active: string;
+  onSelect?: (id: Tab['id']) => void;
+  onVoice?: () => void;
+  voiceState?: VoiceState;
+}) {
   const half = Math.ceil(items.length / 2);
   const tab = (t: Tab) => (
-    <Link key={t.id} href={t.href} className={cx('fb-tab', t.id === active && 'is-active')} aria-current={t.id === active ? 'page' : undefined}>
+    <Link key={t.id} href={t.href} onClick={() => onSelect?.(t.id)} className={cx('fb-tab', t.id === active && 'is-active')} aria-current={t.id === active ? 'page' : undefined}>
       <Icon name={t.icon} size={22} />
       <span>{t.label}</span>
     </Link>

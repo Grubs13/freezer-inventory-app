@@ -16,9 +16,10 @@ export async function proxy(request: NextRequest) {
       },
     },
   });
-  const { data } = await supabase.auth.getUser();
+  // Refreshes an expired session, then checks the token's signature locally instead of asking Supabase Auth.
+  const { data } = await supabase.auth.getClaims();
   const path = request.nextUrl.pathname;
-  if (!data.user && !path.startsWith('/login') && !path.startsWith('/auth')) {
+  if (!data && !path.startsWith('/login') && !path.startsWith('/auth')) {
     return NextResponse.redirect(sameHost(request, '/login'));
   }
   return response;

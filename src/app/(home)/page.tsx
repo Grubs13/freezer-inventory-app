@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
-import { signOut } from './actions';
+import { signOut } from '../actions';
 import { HouseholdList } from '@/components/frostbox/HouseholdList';
 import { Mark } from '@/components/frostbox/ui';
 import { requireUser } from '@/lib/supabase/server';

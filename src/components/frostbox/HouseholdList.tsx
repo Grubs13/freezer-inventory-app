@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { createHousehold } from '@/app/actions';
-import { Icon } from './ui';
+import { LinkPending } from './LinkPending';
 
 /** The user's households and a form to create another. `from` is the household whose shell shows this, if any. */
 export function HouseholdList({ households, current, from, error }: {
@@ -15,7 +15,7 @@ export function HouseholdList({ households, current, from, error }: {
         <nav className="fb-list" aria-label="Your households">
           {households.map((h) => (
             <Link key={h.id} href={`/h/${h.id}`} className="linkrow" aria-current={h.id === current ? 'page' : undefined}>
-              {h.name}<Icon name="chevronRight" size={16} />
+              {h.name}<LinkPending />
             </Link>
           ))}
         </nav>

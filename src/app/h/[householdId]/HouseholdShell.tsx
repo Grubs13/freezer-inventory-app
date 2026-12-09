@@ -59,6 +59,9 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
   const [voice, setVoice] = useState<VoiceMode | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // The tab someone just tapped lights up straight away, before its page arrives.
+  const [tapped, setTapped] = useState<Tab['id'] | null>(null);
+  useEffect(() => setTapped(null), [pathname]);
 
   useEffect(() => {
     setToday(localToday());
@@ -159,7 +162,7 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
     { id: 'households', label: 'Households', icon: 'layers', href: `${base}/households` },
     { id: 'settings', label: 'Settings', icon: 'settings', href: `${base}/settings` },
   ];
-  const active = tabs.find((t) => t.href !== base && pathname.startsWith(t.href))?.id ?? 'inventory';
+  const active = tapped ?? tabs.find((t) => t.href !== base && pathname.startsWith(t.href))?.id ?? 'inventory';
 
   const value: Household = { household, freezers, freezer, setFreezerId, items: shown, inFreezer, today, busy, change, fixItem, fixPack, openVoice: setVoice };
 
@@ -168,7 +171,7 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
       <aside className="shell__side" aria-label="Sidebar">
         <Link href={base} className="fb-side__logo"><Mark />Frostbox</Link>
         {tabs.map((t) => (
-          <Link key={t.id} href={t.href} className="fb-side__nav" aria-current={t.id === active ? 'page' : undefined}>
+          <Link key={t.id} href={t.href} onClick={() => setTapped(t.id)} className="fb-side__nav" aria-current={t.id === active ? 'page' : undefined}>
             <Icon name={t.icon} size={18} />{t.label}
           </Link>
         ))}
@@ -185,7 +188,7 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
       </main>
 
       <div className="shell__tabs">
-        <TabBar items={tabs} active={active} onVoice={() => setVoice('voice')} voiceState={voice === 'voice' ? 'listening' : busy ? 'processing' : 'idle'} />
+        <TabBar items={tabs} active={active} onSelect={setTapped} onVoice={() => setVoice('voice')} voiceState={voice === 'voice' ? 'listening' : busy ? 'processing' : 'idle'} />
       </div>
 
       {voice && (

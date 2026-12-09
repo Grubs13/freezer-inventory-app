@@ -21,11 +21,12 @@ export async function supabaseServer() {
   });
 }
 
+/** Checks the session token's signature locally, so a page doesn't wait on a call to Supabase Auth. */
 export async function requireUser() {
   const supabase = await supabaseServer();
-  const { data } = await supabase.auth.getUser();
-  if (!data.user) redirect('/login');
-  return { supabase, user: data.user };
+  const { data } = await supabase.auth.getClaims();
+  if (!data) redirect('/login');
+  return { supabase, user: { id: data.claims.sub, email: data.claims.email } };
 }
 
 export function supabaseAdmin() {
