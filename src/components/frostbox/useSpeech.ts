@@ -22,56 +22,142 @@ function recognitionClass(): (new () => Recognition) | null {
 
 type Handlers = { onText: (text: string) => void; onDone: (text: string) => void; onError: (message: string) => void };
 
+/** With nothing heard for this long, listening stops instead of waiting forever. */
+const SILENCE_MS = 8000;
+/** How long a stop or abort gets to end the session before it counts as stuck. */
+const END_MS = 1500;
+
+const STUCK = 'Voice stopped responding. Try again, or type it.';
+
+/**
+ * One recognizer for the life of the page. On an iPhone home-screen app, a second recognizer created after the
+ * first never gets sound, so every session after the first reuses this one. `running` is true from start() until
+ * onend. start() throws while a session runs, so a new session first waits for the old one to end.
+ */
+const shared: {
+  rec: Recognition | null;
+  running: boolean;
+  session: number;
+  /** Runs once the running session has ended. */
+  onIdle: (() => void) | null;
+} = { rec: null, running: false, session: 0, onIdle: null };
+
+function recognizer(): Recognition | null {
+  if (shared.rec) return shared.rec;
+  const Ctor = recognitionClass();
+  if (!Ctor) return null;
+  const r = new Ctor();
+  r.lang = navigator.language || 'en-US';
+  r.interimResults = true;
+  r.continuous = false;
+  shared.rec = r;
+  return r;
+}
+
+function ended() {
+  shared.running = false;
+  const next = shared.onIdle;
+  shared.onIdle = null;
+  next?.();
+}
+
+/** Ends any running session, then calls `next`. A recognizer that never ends is dropped, so `next` gets a new one. */
+function whenIdle(next: () => void) {
+  if (!shared.running) return next();
+  shared.onIdle = next;
+  const stuck = shared.rec;
+  try { stuck?.abort(); } catch {}
+  setTimeout(() => {
+    if (!shared.running || shared.rec !== stuck) return;
+    shared.rec = null;
+    ended();
+  }, END_MS);
+}
+
 /** Browser speech recognition. Ends by itself after a short pause, or when stop() is called. Client-only: mount after user interaction. */
 export function useSpeech() {
   const [supported] = useState(() => recognitionClass() !== null);
-  const rec = useRef<Recognition | null>(null);
+  const cancelCurrent = useRef<(() => void) | null>(null);
 
-  useEffect(() => () => rec.current?.abort(), []);
+  // Cancel only once unmounted for good: React's development mode unmounts and remounts straight away.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      setTimeout(() => !mounted.current && cancelCurrent.current?.(), 0);
+    };
+  }, []);
 
   const start = useCallback((h: Handlers) => {
-    const Ctor = recognitionClass();
-    if (!Ctor) return false;
-    rec.current?.abort();
-    const r = new Ctor();
+    if (!recognitionClass()) return false;
+    cancelCurrent.current?.();
+    const session = ++shared.session;
+    const mine = () => shared.session === session;
     let heard = '';
-    let failed = false;
-    r.lang = navigator.language || 'en-US';
-    r.interimResults = true;
-    r.continuous = false;
-    r.onresult = (e) => {
-      heard = Array.from({ length: e.results.length }, (_, i) => e.results[i][0].transcript).join('');
-      h.onText(heard);
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const settle = (finish: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (cancelCurrent.current === cancel) cancelCurrent.current = null;
+      finish();
     };
-    r.onerror = (e) => {
-      if (e.error === 'aborted') return;
-      failed = true;
-      h.onError(
-        e.error === 'not-allowed' || e.error === 'service-not-allowed'
-          ? 'The microphone is blocked for this site. You can type instead.'
-          : e.error === 'no-speech'
-            ? 'Didn’t hear anything. Try again, or type it.'
-            : 'Voice isn’t working right now. You can type instead.',
-      );
+    const fail = (message: string) => settle(() => h.onError(message));
+    const cancel = () => {
+      settle(() => {});
+      if (mine() && shared.running) whenIdle(() => {});
     };
-    r.onend = () => {
-      if (rec.current === r) rec.current = null;
-      if (!failed) h.onDone(heard);
-    };
-    rec.current = r;
-    r.start();
+    cancelCurrent.current = cancel;
+
+    whenIdle(() => {
+      const r = mine() && !settled ? recognizer() : null;
+      if (!r) return;
+      r.onresult = (e) => {
+        heard = Array.from({ length: e.results.length }, (_, i) => e.results[i][0].transcript).join('');
+        clearTimeout(timer);
+        if (mine()) h.onText(heard);
+      };
+      r.onerror = (e) => {
+        if (!mine() || e.error === 'aborted') return;
+        fail(
+          e.error === 'not-allowed' || e.error === 'service-not-allowed'
+            ? 'The microphone is blocked for this site. You can type instead.'
+            : e.error === 'no-speech'
+              ? 'Didn’t hear anything. Try again, or type it.'
+              : 'Voice isn’t working right now. You can type instead.',
+        );
+      };
+      r.onend = () => {
+        ended();
+        if (mine()) settle(() => h.onDone(heard));
+      };
+      try {
+        r.start();
+      } catch {
+        return fail('Voice isn’t working right now. You can type instead.');
+      }
+      shared.running = true;
+      // Nothing heard yet: ask it to stop. If even that never ends the session, it is wedged: drop it.
+      timer = setTimeout(() => {
+        if (heard) return;
+        try { r.stop(); } catch {}
+        timer = setTimeout(() => {
+          if (shared.rec === r) shared.rec = null;
+          ended();
+          fail(STUCK);
+        }, END_MS);
+      }, SILENCE_MS);
+    });
     return true;
   }, []);
 
-  const stop = useCallback(() => rec.current?.stop(), []);
-  const cancel = useCallback(() => {
-    const r = rec.current;
-    rec.current = null;
-    if (r) {
-      r.onend = null;
-      r.abort();
-    }
+  const stop = useCallback(() => {
+    if (shared.running) try { shared.rec?.stop(); } catch {}
   }, []);
+  const cancel = useCallback(() => cancelCurrent.current?.(), []);
 
   return { supported, start, stop, cancel };
 }
