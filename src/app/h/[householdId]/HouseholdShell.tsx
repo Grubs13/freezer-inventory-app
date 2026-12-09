@@ -2,12 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useOptimistic, useRef, useState } from 'react';
 import { TabBar, Toast, type Tab } from '@/components/frostbox/inventory';
 import { Icon, Mark } from '@/components/frostbox/ui';
 import { VoiceSheet, type VoiceMode } from '@/components/frostbox/VoiceSheet';
 import { localToday, type Draft, type InventoryItem, type Source } from '@/lib/domain';
-import { apply, editItem, editPack, loadInventory, toActions, type Action, type ItemPatch, type PackPatch } from '@/lib/inventory';
+import { apply, applyActions, editItem, editPack, loadInventory, toActions, type Action, type Applied, type ItemPatch, type PackPatch } from '@/lib/inventory';
 import { freezerCookie, setPref, TZ_COOKIE } from '@/lib/prefs';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import type { Change } from '@/lib/views';
@@ -54,6 +54,7 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
   const [items, setItems] = useState(initialItems);
   const [freezerId, setFreezerIdState] = useState(initialFreezerId);
   const [today, setToday] = useState(initialToday);
+  const [shown, preview] = useOptimistic(items, (current: InventoryItem[], actions: Action[]) => applyActions(current, actions, today));
   const [busy, setBusy] = useState(false);
   const [voice, setVoice] = useState<VoiceMode | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -70,7 +71,8 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
   }, [household.id]);
 
   const refresh = useCallback(async () => {
-    setItems(await loadInventory(supabase, household.id));
+    const next = await loadInventory(supabase, household.id);
+    startTransition(() => setItems(next));
   }, [supabase, household.id]);
 
   useEffect(() => {
@@ -95,13 +97,17 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
     toastTimer.current = setTimeout(() => setToast(null), t.error ? 6000 : 5000);
   }, []);
 
-  const run = useCallback(async (target: string, actions: Action[], source: Source) => {
+  /** Shows the change at once, then saves it. If saving fails, the list goes back to what the database holds. */
+  const run = useCallback((target: string, actions: Action[], source: Source) => new Promise<Applied>((resolve) => {
     setBusy(true);
-    const result = await apply(supabase, target, actions, source);
-    if (!result.error) await refresh();
-    setBusy(false);
-    return result;
-  }, [supabase, refresh]);
+    startTransition(async () => {
+      preview(actions);
+      const result = await apply(supabase, target, actions, source);
+      if (!result.error) await refresh();
+      setBusy(false);
+      resolve(result);
+    });
+  }), [supabase, refresh, preview]);
 
   const change = useCallback(async (c: Change, source: Source = 'manual') => {
     const result = await run(freezerId, c.actions, source);
@@ -135,7 +141,7 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
   }
 
   const freezer = freezers.find((f) => f.id === freezerId) ?? freezers[0];
-  const inFreezer = useMemo(() => items.filter((i) => i.freezerId === freezer.id), [items, freezer.id]);
+  const inFreezer = useMemo(() => shown.filter((i) => i.freezerId === freezer.id), [shown, freezer.id]);
   const base = `/h/${household.id}`;
   const tabs: Tab[] = [
     { id: 'inventory', label: 'Inventory', icon: 'freezer', href: base },
@@ -145,7 +151,7 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
   ];
   const active = pathname.startsWith(`${base}/activity`) ? 'activity' : pathname.startsWith(`${base}/settings`) ? 'settings' : 'inventory';
 
-  const value: Household = { household, freezers, freezer, setFreezerId, items, inFreezer, today, busy, change, fixItem, fixPack, openVoice: setVoice };
+  const value: Household = { household, freezers, freezer, setFreezerId, items: shown, inFreezer, today, busy, change, fixItem, fixPack, openVoice: setVoice };
 
   return (
     <div className="shell">

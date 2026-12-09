@@ -33,6 +33,39 @@ export type Action =
   | { kind: 'add'; name?: string; category?: Category; unit?: Unit; item_id?: string; lot_id?: string; quantity: number; frozen_on?: string; best_by?: string }
   | { kind: 'remove'; item_id: string; lot_id?: string; quantity: number };
 
+/**
+ * The inventory as it will look once apply_actions saves these actions, mirroring its rules: an add joins the named
+ * pack or the pack frozen that day, a remove empties the named pack or the oldest packs first, and empty packs go.
+ * Actions that create items are left out, since only the database knows their ids.
+ */
+export function applyActions(items: InventoryItem[], actions: Action[], today: string): InventoryItem[] {
+  return items.map((item) => {
+    const mine = actions.filter((a) => a.item_id === item.id);
+    if (!mine.length) return item;
+    let lots: Lot[] = item.lots.map((l) => ({ ...l }));
+    for (const a of mine) {
+      if (a.kind === 'add') {
+        const frozenOn = a.frozen_on ?? today;
+        const lot = lots.find((l) => (a.lot_id ? l.id === a.lot_id : l.frozenOn === frozenOn));
+        if (lot) lot.quantity += a.quantity;
+        else lots = [...lots, { id: `pending-${frozenOn}`, quantity: a.quantity, frozenOn, bestBy: a.best_by ?? null, source: 'manual' as const }]
+          .sort((x, y) => x.frozenOn.localeCompare(y.frozenOn));
+      } else {
+        let left = a.quantity;
+        for (const l of lots) {
+          if (left <= 0) break;
+          if (a.lot_id && l.id !== a.lot_id) continue;
+          const take = Math.min(l.quantity, left);
+          l.quantity -= take;
+          left -= take;
+        }
+      }
+      lots = lots.filter((l) => l.quantity > 0);
+    }
+    return { ...item, lots };
+  });
+}
+
 export type Applied = { error: string } | { error: null; undo: Action[] };
 
 export function toActions(drafts: Draft[]): Action[] {
