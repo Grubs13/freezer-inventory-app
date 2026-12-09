@@ -1,6 +1,9 @@
+import { cookies } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { HouseholdShell } from './HouseholdShell';
+import { todayIn } from '@/lib/domain';
 import { loadInventory } from '@/lib/inventory';
+import { freezerCookie, TZ_COOKIE } from '@/lib/prefs';
 import { requireUser } from '@/lib/supabase/server';
 
 export default async function HouseholdLayout({ params, children }: { params: Promise<{ householdId: string }>; children: React.ReactNode }) {
@@ -12,9 +15,12 @@ export default async function HouseholdLayout({ params, children }: { params: Pr
   ]);
   if (!household || !freezers?.length) notFound();
   const items = await loadInventory(supabase, householdId);
+  const store = await cookies();
+  const saved = store.get(freezerCookie(householdId))?.value;
 
   return (
-    <HouseholdShell key={freezers.map((f) => f.id + f.name).join()} household={household} freezers={freezers} initialItems={items}>
+    <HouseholdShell key={freezers.map((f) => f.id + f.name).join()} household={household} freezers={freezers} initialItems={items}
+      initialFreezerId={freezers.some((f) => f.id === saved) ? saved! : freezers[0].id} initialToday={todayIn(store.get(TZ_COOKIE)?.value)}>
       {children}
     </HouseholdShell>
   );

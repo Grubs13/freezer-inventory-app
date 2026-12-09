@@ -8,6 +8,7 @@ import { Icon, Mark } from '@/components/frostbox/ui';
 import { VoiceSheet, type VoiceMode } from '@/components/frostbox/VoiceSheet';
 import { localToday, type Draft, type InventoryItem, type Source } from '@/lib/domain';
 import { apply, editItem, editPack, loadInventory, toActions, type Action, type ItemPatch, type PackPatch } from '@/lib/inventory';
+import { freezerCookie, setPref, TZ_COOKIE } from '@/lib/prefs';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import type { Change } from '@/lib/views';
 
@@ -39,37 +40,34 @@ export function useHousehold(): Household {
 
 type ToastState = { text: string; detail?: string; undo?: Action[]; error?: boolean; freezerId: string };
 
-export function HouseholdShell({ household, freezers, initialItems, children }: {
+export function HouseholdShell({ household, freezers, initialItems, initialFreezerId, initialToday, children }: {
   household: { id: string; name: string };
   freezers: Freezer[];
   initialItems: InventoryItem[];
+  initialFreezerId: string;
+  /** The server's best reading of the device's date, from the time zone cookie. Corrected after hydration. */
+  initialToday: string;
   children: React.ReactNode;
 }) {
   const supabase = useMemo(() => supabaseBrowser(), []);
   const pathname = usePathname();
   const [items, setItems] = useState(initialItems);
-  const [freezerId, setFreezerIdState] = useState(freezers[0].id);
-  const [today, setToday] = useState<string | null>(null);
+  const [freezerId, setFreezerIdState] = useState(initialFreezerId);
+  const [today, setToday] = useState(initialToday);
   const [busy, setBusy] = useState(false);
   const [voice, setVoice] = useState<VoiceMode | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const storageKey = `frostbox:freezer:${household.id}`;
 
   useEffect(() => {
     setToday(localToday());
-    try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved && freezers.some((f) => f.id === saved)) setFreezerIdState(saved);
-    } catch {}
-  }, [storageKey, freezers]);
+    setPref(TZ_COOKIE, Intl.DateTimeFormat().resolvedOptions().timeZone);
+  }, []);
 
   const setFreezerId = useCallback((id: string) => {
     setFreezerIdState(id);
-    try {
-      localStorage.setItem(storageKey, id);
-    } catch {}
-  }, [storageKey]);
+    setPref(freezerCookie(household.id), id);
+  }, [household.id]);
 
   const refresh = useCallback(async () => {
     setItems(await loadInventory(supabase, household.id));
@@ -147,9 +145,7 @@ export function HouseholdShell({ household, freezers, initialItems, children }: 
   ];
   const active = pathname.startsWith(`${base}/activity`) ? 'activity' : pathname.startsWith(`${base}/settings`) ? 'settings' : 'inventory';
 
-  const value: Household | null = today
-    ? { household, freezers, freezer, setFreezerId, items, inFreezer, today, busy, change, fixItem, fixPack, openVoice: setVoice }
-    : null;
+  const value: Household = { household, freezers, freezer, setFreezerId, items, inFreezer, today, busy, change, fixItem, fixPack, openVoice: setVoice };
 
   return (
     <div className="shell">
@@ -169,14 +165,14 @@ export function HouseholdShell({ household, freezers, initialItems, children }: 
       </aside>
 
       <main className="shell__main">
-        {value && <HouseholdContext.Provider value={value}>{children}</HouseholdContext.Provider>}
+        <HouseholdContext.Provider value={value}>{children}</HouseholdContext.Provider>
       </main>
 
       <div className="shell__tabs">
         <TabBar items={tabs} active={active} onVoice={() => setVoice('voice')} voiceState={voice === 'voice' ? 'listening' : busy ? 'processing' : 'idle'} />
       </div>
 
-      {voice && today && (
+      {voice && (
         <VoiceSheet key={voice} mode={voice} items={inFreezer} today={today} freezerName={freezers.length > 1 ? freezer.name : undefined} onSave={saveDrafts} onClose={() => setVoice(null)} />
       )}
       {toast && <Toast text={toast.text} detail={toast.detail} tone={toast.error ? 'error' : undefined} onUndo={toast.undo?.length ? () => undo(toast) : undefined} />}

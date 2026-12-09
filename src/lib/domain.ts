@@ -91,6 +91,18 @@ export function localToday(now = new Date()): string {
   return iso(now);
 }
 
+/** Today in a named time zone, so the server renders the date the person's device shows. Falls back to the server's own date. */
+export function todayIn(timeZone: string | undefined, now = new Date()): string {
+  if (!timeZone) return localToday(now);
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
+    const part = (type: string) => parts.find((p) => p.type === type)!.value;
+    return `${part('year')}-${part('month')}-${part('day')}`;
+  } catch {
+    return localToday(now);
+  }
+}
+
 export function defaultBestBy(category: Category, frozenOn: string): string {
   const d = parse(frozenOn);
   d.setMonth(d.getMonth() + categoryOf(category).months);
