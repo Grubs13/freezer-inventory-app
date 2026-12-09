@@ -2,12 +2,13 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useOptimistic, useRef, useState } from 'react';
 import { TabBar, Toast, type Tab } from '@/components/frostbox/inventory';
 import { Icon, Mark } from '@/components/frostbox/ui';
 import { VoiceSheet, type VoiceMode } from '@/components/frostbox/VoiceSheet';
 import { localToday, type Draft, type InventoryItem, type Source } from '@/lib/domain';
-import { apply, editItem, editPack, loadInventory, toActions, type Action, type ItemPatch, type PackPatch } from '@/lib/inventory';
+import { apply, applyActions, editItem, editPack, loadInventory, toActions, type Action, type Applied, type ItemPatch, type PackPatch } from '@/lib/inventory';
+import { freezerCookie, setPref, TZ_COOKIE } from '@/lib/prefs';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import type { Change } from '@/lib/views';
 
@@ -39,46 +40,54 @@ export function useHousehold(): Household {
 
 type ToastState = { text: string; detail?: string; undo?: Action[]; error?: boolean; freezerId: string };
 
-export function HouseholdShell({ household, freezers, initialItems, children }: {
+export function HouseholdShell({ household, freezers, initialItems, initialFreezerId, initialToday, children }: {
   household: { id: string; name: string };
   freezers: Freezer[];
   initialItems: InventoryItem[];
+  initialFreezerId: string;
+  /** The server's best reading of the device's date, from the time zone cookie. Corrected after hydration. */
+  initialToday: string;
   children: React.ReactNode;
 }) {
   const supabase = useMemo(() => supabaseBrowser(), []);
   const pathname = usePathname();
   const [items, setItems] = useState(initialItems);
-  const [freezerId, setFreezerIdState] = useState(freezers[0].id);
-  const [today, setToday] = useState<string | null>(null);
+  const [freezerId, setFreezerIdState] = useState(initialFreezerId);
+  const [today, setToday] = useState(initialToday);
+  const [shown, preview] = useOptimistic(items, (current: InventoryItem[], actions: Action[]) => applyActions(current, actions, today));
   const [busy, setBusy] = useState(false);
   const [voice, setVoice] = useState<VoiceMode | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const storageKey = `frostbox:freezer:${household.id}`;
 
   useEffect(() => {
     setToday(localToday());
-    try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved && freezers.some((f) => f.id === saved)) setFreezerIdState(saved);
-    } catch {}
-  }, [storageKey, freezers]);
+    setPref(TZ_COOKIE, Intl.DateTimeFormat().resolvedOptions().timeZone);
+  }, []);
 
   const setFreezerId = useCallback((id: string) => {
     setFreezerIdState(id);
-    try {
-      localStorage.setItem(storageKey, id);
-    } catch {}
-  }, [storageKey]);
+    setPref(freezerCookie(household.id), id);
+  }, [household.id]);
 
+  const loads = useRef(0);
+  /** Reloads the list. When reloads overlap, only the newest one's result is kept. */
   const refresh = useCallback(async () => {
-    setItems(await loadInventory(supabase, household.id));
+    const load = ++loads.current;
+    const next = await loadInventory(supabase, household.id);
+    if (load === loads.current) startTransition(() => setItems(next));
   }, [supabase, household.id]);
 
   useEffect(() => {
+    // One save can insert a movement per pack, so a burst of events becomes one reload.
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => {
+      clearTimeout(pending);
+      pending = setTimeout(() => void refresh(), 300);
+    };
     const channel = supabase
       .channel(`movements:${household.id}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'movements', filter: `household_id=eq.${household.id}` }, () => void refresh())
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'movements', filter: `household_id=eq.${household.id}` }, soon)
       .subscribe();
     const onFocus = () => {
       setToday(localToday());
@@ -86,6 +95,7 @@ export function HouseholdShell({ household, freezers, initialItems, children }: 
     };
     window.addEventListener('focus', onFocus);
     return () => {
+      clearTimeout(pending);
       void supabase.removeChannel(channel);
       window.removeEventListener('focus', onFocus);
     };
@@ -97,13 +107,17 @@ export function HouseholdShell({ household, freezers, initialItems, children }: 
     toastTimer.current = setTimeout(() => setToast(null), t.error ? 6000 : 5000);
   }, []);
 
-  const run = useCallback(async (target: string, actions: Action[], source: Source) => {
+  /** Shows the change at once, then saves it. If saving fails, the list goes back to what the database holds. */
+  const run = useCallback((target: string, actions: Action[], source: Source) => new Promise<Applied>((resolve) => {
     setBusy(true);
-    const result = await apply(supabase, target, actions, source);
-    if (!result.error) await refresh();
-    setBusy(false);
-    return result;
-  }, [supabase, refresh]);
+    startTransition(async () => {
+      preview(actions);
+      const result = await apply(supabase, target, actions, source);
+      if (!result.error) await refresh();
+      setBusy(false);
+      resolve(result);
+    });
+  }), [supabase, refresh, preview]);
 
   const change = useCallback(async (c: Change, source: Source = 'manual') => {
     const result = await run(freezerId, c.actions, source);
@@ -137,7 +151,7 @@ export function HouseholdShell({ household, freezers, initialItems, children }: 
   }
 
   const freezer = freezers.find((f) => f.id === freezerId) ?? freezers[0];
-  const inFreezer = useMemo(() => items.filter((i) => i.freezerId === freezer.id), [items, freezer.id]);
+  const inFreezer = useMemo(() => shown.filter((i) => i.freezerId === freezer.id), [shown, freezer.id]);
   const base = `/h/${household.id}`;
   const tabs: Tab[] = [
     { id: 'inventory', label: 'Inventory', icon: 'freezer', href: base },
@@ -147,9 +161,7 @@ export function HouseholdShell({ household, freezers, initialItems, children }: 
   ];
   const active = pathname.startsWith(`${base}/activity`) ? 'activity' : pathname.startsWith(`${base}/settings`) ? 'settings' : 'inventory';
 
-  const value: Household | null = today
-    ? { household, freezers, freezer, setFreezerId, items, inFreezer, today, busy, change, fixItem, fixPack, openVoice: setVoice }
-    : null;
+  const value: Household = { household, freezers, freezer, setFreezerId, items: shown, inFreezer, today, busy, change, fixItem, fixPack, openVoice: setVoice };
 
   return (
     <div className="shell">
@@ -169,14 +181,14 @@ export function HouseholdShell({ household, freezers, initialItems, children }: 
       </aside>
 
       <main className="shell__main">
-        {value && <HouseholdContext.Provider value={value}>{children}</HouseholdContext.Provider>}
+        <HouseholdContext.Provider value={value}>{children}</HouseholdContext.Provider>
       </main>
 
       <div className="shell__tabs">
         <TabBar items={tabs} active={active} onVoice={() => setVoice('voice')} voiceState={voice === 'voice' ? 'listening' : busy ? 'processing' : 'idle'} />
       </div>
 
-      {voice && today && (
+      {voice && (
         <VoiceSheet key={voice} mode={voice} items={inFreezer} today={today} freezerName={freezers.length > 1 ? freezer.name : undefined} onSave={saveDrafts} onClose={() => setVoice(null)} />
       )}
       {toast && <Toast text={toast.text} detail={toast.detail} tone={toast.error ? 'error' : undefined} onUndo={toast.undo?.length ? () => undo(toast) : undefined} />}

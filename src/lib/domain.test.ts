@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bestBy, freshness } from './domain';
+import { bestBy, freshness, localToday, todayIn } from './domain';
 
 describe('freshness', () => {
   it('uses the category freezer life when no best-by was set', () => {
@@ -19,5 +19,19 @@ describe('freshness', () => {
   it('treats a best-by on the day it went in as use soon, then past best', () => {
     expect(freshness('2026-01-10', '2026-01-10', '2026-01-10')).toBe('soon');
     expect(freshness('2026-01-10', '2026-01-10', '2026-01-11')).toBe('expired');
+  });
+});
+
+describe('todayIn', () => {
+  const lateEvening = new Date('2026-03-02T04:30:00Z');
+
+  it('gives the date on the clock in that time zone', () => {
+    expect(todayIn('America/Los_Angeles', lateEvening)).toBe('2026-03-01');
+    expect(todayIn('Asia/Tokyo', lateEvening)).toBe('2026-03-02');
+  });
+
+  it('falls back to the local date for a missing or unknown zone', () => {
+    expect(todayIn(undefined, lateEvening)).toBe(localToday(lateEvening));
+    expect(todayIn('Not/AZone', lateEvening)).toBe(localToday(lateEvening));
   });
 });

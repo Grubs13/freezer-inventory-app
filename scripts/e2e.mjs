@@ -179,7 +179,8 @@ try {
 
   await row(me, 'Chicken thighs').getByRole('button', { name: 'Remove the last one' }).click();
   await row(me, 'Chicken thighs').waitFor({ state: 'detached' });
-  assert.match(await toast(me).textContent(), /Removed 1 pack of Chicken thighs/);
+  // The row goes as soon as the button is pressed. The toast comes once the save is done.
+  await toast(me).filter({ hasText: /Removed 1 pack of Chicken thighs/ }).waitFor();
   await me.getByRole('button', { name: 'Undo' }).click();
   await row(me, 'Chicken thighs').waitFor();
   assert.equal(await amountOf(me, 'Chicken thighs').textContent(), '1');
