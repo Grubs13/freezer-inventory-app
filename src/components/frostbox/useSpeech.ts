@@ -69,7 +69,26 @@ const shared: {
   session: number;
   /** Runs once the running session has ended. */
   onIdle: (() => void) | null;
-} = { rec: null, running: false, session: 0, onIdle: null };
+  /** True once a session has ended on this page. */
+  usedOnce: boolean;
+} = { rec: null, running: false, session: 0, onIdle: null, usedOnce: false };
+
+/**
+ * On an iPhone home-screen app, every session after the first starts with a silent microphone. Opening the
+ * microphone directly and holding it for the session may wake it. Resolves to a release function, or null.
+ */
+async function holdMicrophone(): Promise<(() => void) | null> {
+  if (!navigator.mediaDevices?.getUserMedia) return null;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const [track] = stream.getAudioTracks();
+    note(`  microphone opened: ${track ? `muted=${track.muted}, state=${track.readyState}` : 'no audio track'}`);
+    return () => stream.getTracks().forEach((t) => t.stop());
+  } catch (err) {
+    note(`  microphone open failed: ${err instanceof Error ? err.name : String(err)}`);
+    return null;
+  }
+}
 
 function recognizer(): Recognition | null {
   if (shared.rec) return shared.rec;
@@ -87,6 +106,7 @@ function recognizer(): Recognition | null {
 
 function ended() {
   shared.running = false;
+  shared.usedOnce = true;
   const next = shared.onIdle;
   shared.onIdle = null;
   next?.();
@@ -136,22 +156,26 @@ export function useSpeech() {
     let heard = '';
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let releaseMic: (() => void) | null = null;
 
     const settle = (finish: () => void) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      releaseMic?.();
+      releaseMic = null;
       if (cancelCurrent.current === cancel) cancelCurrent.current = null;
       finish();
     };
     const fail = (message: string) => settle(() => h.onError(message));
     const cancel = () => {
+      note('  cancelled');
       settle(() => {});
       if (mine() && shared.running) whenIdle(() => {});
     };
     cancelCurrent.current = cancel;
 
-    whenIdle(() => {
+    const begin = () => {
       const r = mine() && !settled ? recognizer() : null;
       if (!r) return;
       for (const stage of STAGES) r[stage] = () => note(`  ${stage.slice(2)}`);
@@ -196,11 +220,20 @@ export function useSpeech() {
           fail(STUCK);
         }, END_MS);
       }, SILENCE_MS);
-    });
+    };
+
+    if (!shared.usedOnce) whenIdle(begin);
+    else
+      void holdMicrophone().then((release) => {
+        if (settled || !mine()) return release?.();
+        releaseMic = release;
+        whenIdle(begin);
+      });
     return true;
   }, []);
 
   const stop = useCallback(() => {
+    note('  stop() from the mic button');
     if (shared.running) try { shared.rec?.stop(); } catch {}
   }, []);
   const cancel = useCallback(() => cancelCurrent.current?.(), []);
