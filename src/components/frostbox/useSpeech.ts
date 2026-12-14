@@ -58,11 +58,11 @@ type Handlers = {
 /** With nothing heard for this long, the session gives up and offers typing. */
 const SILENCE_MS = 8000;
 /** How long a new session waits for the last one to end by itself before cutting it off. */
-const IDLE_MS = 2000;
+const IDLE_MS = 1000;
 /** How long after the cue starts playing listening starts, unless the cue ends sooner. */
-const AFTER_CUE_START_MS = 300;
+const AFTER_CUE_START_MS = 150;
 /** Most a cue that never starts can hold up listening. */
-const CUE_MS = 1000;
+const CUE_MS = 800;
 
 const DEAF = 'Didn’t pick anything up. Tap the mic on your keyboard to dictate, or try again.';
 const BROKEN = 'Voice isn’t working right now. You can type instead.';
@@ -161,33 +161,50 @@ function prepareChime(): { play: () => void } {
 }
 
 /**
- * Silent speech synthesis: the workaround's trigger. Calls `go` shortly after it starts playing, when it ends, or
- * after CUE_MS if it never starts, whichever comes first. Must run during the tap.
+ * Silent speech synthesis: the workaround's trigger. Calls `go` shortly after it starts playing, or once it has
+ * failed to play twice, or after CUE_MS if it never starts, whichever comes first. Must start during the tap.
+ * On an iPhone, about every second utterance ends at once without playing, and those sessions heard nothing, so an
+ * utterance that ends without playing is spoken again once.
  */
 function silentCue(go: () => void) {
   let called = false;
   const finish = (why: string) => {
     if (called) return;
     called = true;
+    clearTimeout(giveUp);
     note(`  cue ${why}`);
     go();
   };
-  const giveUp = setTimeout(() => finish('never started'), CUE_MS);
+  let giveUp = setTimeout(() => finish('never started'), CUE_MS);
   if (typeof speechSynthesis === 'undefined' || typeof SpeechSynthesisUtterance === 'undefined') return finish('unavailable');
-  try {
+
+  const speak = (attempt: number) => {
     const u = new SpeechSynthesisUtterance('ok');
     u.volume = 0;
     u.lang = navigator.language || 'en-US';
+    let played = false;
     u.onstart = () => {
+      played = true;
       clearTimeout(giveUp);
-      note('  cue started');
+      note(`  cue started${attempt > 1 ? ' (second try)' : ''}`);
       setTimeout(() => finish('playing'), AFTER_CUE_START_MS);
     };
-    u.onend = () => finish('ended');
+    u.onend = () => {
+      if (played) return finish('ended');
+      if (attempt > 1) return finish('ended twice without playing');
+      note('  cue ended without playing: speaking it again');
+      clearTimeout(giveUp);
+      giveUp = setTimeout(() => finish('never started'), CUE_MS);
+      speak(attempt + 1);
+    };
     u.onerror = (e) => finish(`error: ${e.error}`);
+    speechSynthesis.speak(u);
+  };
+
+  try {
     // Cancelling right before speaking can swallow the new utterance, so only clear one that is stuck.
     if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
-    speechSynthesis.speak(u);
+    speak(1);
   } catch (err) {
     finish(`threw: ${err instanceof Error ? err.name : String(err)}`);
   }
