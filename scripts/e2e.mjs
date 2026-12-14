@@ -13,20 +13,14 @@ const stranger = `stranger-${run}@test.dev`;
 const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SECRET_KEY, { auth: { persistSession: false } });
 
 // Stands in for the browser's speech service: "hears" whatever window.__say holds.
-// Like an iPhone home-screen app, only the first recognizer made on a page ever hears anything. Later ones start
-// and then stay silent, so voice keeps working only if the app reuses its first recognizer.
 const fakeSpeech = () => {
   window.__say = '';
-  let made = 0;
+  // Hears `__say` unless `__deaf` is set, which acts like an iPhone session that hears nothing.
   const Fake = class {
-    constructor() {
-      this.deaf = ++made > 1;
-      this.running = false;
-    }
     start() {
       if (this.running) throw new DOMException('recognition has already started', 'InvalidStateError');
       this.running = true;
-      if (this.deaf) return;
+      if (window.__deaf) return;
       setTimeout(() => {
         if (!this.running) return;
         const results = [Object.assign([{ transcript: window.__say }], { isFinal: true })];
@@ -39,10 +33,10 @@ const fakeSpeech = () => {
       this.onend?.();
     }
     stop() {
-      if (this.running && !this.deaf) setTimeout(() => this.end(), 20);
+      if (this.running) setTimeout(() => this.end(), 20);
     }
     abort() {
-      if (!this.running || this.deaf) return;
+      if (!this.running) return;
       setTimeout(() => {
         this.onerror?.({ error: 'aborted' });
         this.end();
@@ -52,6 +46,11 @@ const fakeSpeech = () => {
   for (const name of ['SpeechRecognition', 'webkitSpeechRecognition']) {
     Object.defineProperty(window, name, { value: Fake, configurable: true, writable: true });
   }
+  // The listening cue: end straight away, as a phone with speech synthesis would shortly after.
+  Object.defineProperty(window, 'speechSynthesis', {
+    value: { cancel() {}, speak(u) { setTimeout(() => u.onend?.(), 10); } },
+    configurable: true,
+  });
 };
 
 async function latestMail(to, since, subject = /./) {
