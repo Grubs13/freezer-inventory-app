@@ -49,49 +49,33 @@ function recognitionClass(): (new () => Recognition) | null {
 
 type Handlers = { onText: (text: string) => void; onDone: (text: string) => void; onError: (message: string) => void };
 
-/** With nothing heard for this long, listening stops instead of waiting forever. */
+/** With nothing heard for this long, the session gives up and offers typing. */
 const SILENCE_MS = 8000;
-/** How long a stop or abort gets to end the session before it counts as stuck. */
-const END_MS = 1500;
+/** How long a new session waits for the last one to end by itself before cutting it off. */
+const IDLE_MS = 2000;
+/** The gap between the cue ending and listening starting. */
+const AFTER_CUE_MS = 400;
+/** Most a cue that never reports its end can hold up listening. */
+const CUE_MS = 1500;
 
-const STUCK = 'Voice stopped responding. Try again, or type it.';
+const DEAF = 'Didn’t pick anything up. Tap the mic on your keyboard to dictate, or try again.';
+const BROKEN = 'Voice isn’t working right now. You can type instead.';
 
 /**
- * One recognizer for the life of the page. On an iPhone home-screen app, a second recognizer created after the
- * first never gets sound, so every session after the first reuses this one. `running` is true from start() until
- * onend. start() throws while a session runs, so a new session first waits for the old one to end.
+ * iPhones (every browser there runs WebKit) hear only the first recognition session on a page: later ones report
+ * audiostart and then nothing (WebKit bug 321436). A reported workaround, used here: play speech synthesis first,
+ * start a new recognizer shortly after it ends, and never cut a session short with stop() or abort().
  */
 let made = 0;
 
 const shared: {
   rec: Recognition | null;
-  running: boolean;
   session: number;
-  /** Runs once the running session has ended. */
+  /** Runs once the recognizer in `rec` has ended. */
   onIdle: (() => void) | null;
-  /** True once a session has ended on this page. */
-  usedOnce: boolean;
-} = { rec: null, running: false, session: 0, onIdle: null, usedOnce: false };
+} = { rec: null, session: 0, onIdle: null };
 
-/**
- * On an iPhone home-screen app, every session after the first starts with a silent microphone. Opening the
- * microphone directly and holding it for the session may wake it. Resolves to a release function, or null.
- */
-async function holdMicrophone(): Promise<(() => void) | null> {
-  if (!navigator.mediaDevices?.getUserMedia) return null;
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const [track] = stream.getAudioTracks();
-    note(`  microphone opened: ${track ? `muted=${track.muted}, state=${track.readyState}` : 'no audio track'}`);
-    return () => stream.getTracks().forEach((t) => t.stop());
-  } catch (err) {
-    note(`  microphone open failed: ${err instanceof Error ? err.name : String(err)}`);
-    return null;
-  }
-}
-
-function recognizer(): Recognition | null {
-  if (shared.rec) return shared.rec;
+function newRecognizer(): Recognition | null {
   const Ctor = recognitionClass();
   if (!Ctor) return null;
   const r = new Ctor();
@@ -100,37 +84,88 @@ function recognizer(): Recognition | null {
   r.lang = navigator.language || 'en-US';
   r.interimResults = true;
   r.continuous = false;
-  shared.rec = r;
   return r;
 }
 
-function ended() {
-  shared.running = false;
-  shared.usedOnce = true;
+function ended(r: Recognition) {
+  if (shared.rec !== r) return;
+  shared.rec = null;
   const next = shared.onIdle;
   shared.onIdle = null;
   next?.();
 }
 
-/** Ends any running session, then calls `next`. A recognizer that never ends is dropped, so `next` gets a new one. */
+/** Calls `next` once the last recognizer has ended by itself. One still running after IDLE_MS is cut off. */
 function whenIdle(next: () => void) {
-  if (!shared.running) return next();
+  const r = shared.rec;
+  if (!r) return next();
   shared.onIdle = next;
-  const stuck = shared.rec;
-  note('abort() to end the running session');
-  try { stuck?.abort(); } catch {}
   setTimeout(() => {
-    if (!shared.running || shared.rec !== stuck) return;
-    note('running session never ended: dropping recognizer');
-    shared.rec = null;
-    ended();
-  }, END_MS);
+    if (shared.rec !== r) return;
+    note('  last session still running: abort()');
+    try { r.abort(); } catch {}
+    ended(r);
+  }, IDLE_MS);
 }
 
-/** Browser speech recognition. Ends by itself after a short pause, or when stop() is called. Client-only: mount after user interaction. */
+/** A soft rising chime, so it is clear listening is about to start. Must run during the tap. */
+function chime() {
+  const w = window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
+  const Ctx = w.AudioContext ?? w.webkitAudioContext;
+  if (!Ctx) return;
+  try {
+    const ctx = new Ctx();
+    void ctx.resume();
+    const t = ctx.currentTime;
+    for (const [freq, at] of [[659.25, 0], [880, 0.11]] as const) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0, t + at);
+      gain.gain.linearRampToValueAtTime(0.12, t + at + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.22);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t + at);
+      osc.stop(t + at + 0.24);
+    }
+    setTimeout(() => void ctx.close().catch(() => {}), 500);
+  } catch (err) {
+    note(`  chime failed: ${err instanceof Error ? err.name : String(err)}`);
+  }
+}
+
+/** Silent speech synthesis: the workaround's trigger. Calls `done` when it ends, or after CUE_MS. Must run during the tap. */
+function silentCue(done: () => void) {
+  let called = false;
+  const finish = (why: string) => {
+    if (called) return;
+    called = true;
+    note(`  cue ${why}`);
+    done();
+  };
+  setTimeout(() => finish('timed out'), CUE_MS);
+  if (typeof speechSynthesis === 'undefined' || typeof SpeechSynthesisUtterance === 'undefined') return finish('unavailable');
+  try {
+    const u = new SpeechSynthesisUtterance('listening');
+    u.volume = 0;
+    u.lang = navigator.language || 'en-US';
+    u.onstart = () => note('  cue started');
+    u.onend = () => finish('ended');
+    u.onerror = (e) => finish(`error: ${e.error}`);
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  } catch (err) {
+    finish(`threw: ${err instanceof Error ? err.name : String(err)}`);
+  }
+}
+
+type Current = { finish: () => void; cancel: () => void };
+
+/** Browser speech recognition. Ends by itself after a short pause, or when finish() is called. Client-only: mount after user interaction. */
 export function useSpeech() {
   const [supported] = useState(() => recognitionClass() !== null);
-  const cancelCurrent = useRef<(() => void) | null>(null);
+  const current = useRef<Current | null>(null);
 
   // Cancel only once unmounted for good: React's development mode unmounts and remounts straight away.
   const mounted = useRef(false);
@@ -138,13 +173,13 @@ export function useSpeech() {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      setTimeout(() => !mounted.current && cancelCurrent.current?.(), 0);
+      setTimeout(() => !mounted.current && current.current?.cancel(), 0);
     };
   }, []);
 
   const start = useCallback((h: Handlers) => {
     if (!recognitionClass()) return false;
-    cancelCurrent.current?.();
+    current.current?.cancel();
     const session = ++shared.session;
     const nav = navigator as Navigator & { userActivation?: { isActive: boolean }; standalone?: boolean };
     note(
@@ -152,91 +187,76 @@ export function useSpeech() {
         `home-screen app=${nav.standalone ?? matchMedia('(display-mode: standalone)').matches}, visible=${document.visibilityState}`,
     );
     if (session === 1) note(navigator.userAgent);
-    const mine = () => shared.session === session;
     let heard = '';
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let releaseMic: (() => void) | null = null;
 
+    // Settling hands the result to the sheet. The recognizer is left to end by itself.
     const settle = (finish: () => void) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      releaseMic?.();
-      releaseMic = null;
-      if (cancelCurrent.current === cancel) cancelCurrent.current = null;
+      if (current.current === me) current.current = null;
       finish();
     };
-    const fail = (message: string) => settle(() => h.onError(message));
-    const cancel = () => {
-      note('  cancelled');
-      settle(() => {});
-      if (mine() && shared.running) whenIdle(() => {});
+    const me: Current = {
+      finish: () => {
+        note('  finished from the mic button');
+        settle(() => h.onDone(heard));
+      },
+      cancel: () => {
+        note('  cancelled');
+        settle(() => {});
+      },
     };
-    cancelCurrent.current = cancel;
+    current.current = me;
 
     const begin = () => {
-      const r = mine() && !settled ? recognizer() : null;
-      if (!r) return;
+      if (settled) return;
+      const r = newRecognizer();
+      if (!r) return settle(() => h.onError(BROKEN));
       for (const stage of STAGES) r[stage] = () => note(`  ${stage.slice(2)}`);
       r.onresult = (e) => {
         heard = Array.from({ length: e.results.length }, (_, i) => e.results[i][0].transcript).join('');
         note(`  result: "${heard}"`);
         clearTimeout(timer);
-        if (mine()) h.onText(heard);
+        if (!settled) h.onText(heard);
       };
       r.onerror = (e) => {
         note(`  error: ${e.error}`);
-        if (!mine() || e.error === 'aborted') return;
-        fail(
-          e.error === 'not-allowed' || e.error === 'service-not-allowed'
-            ? 'The microphone is blocked for this site. You can type instead.'
-            : e.error === 'no-speech'
-              ? 'Didn’t hear anything. Try again, or type it.'
-              : 'Voice isn’t working right now. You can type instead.',
+        if (e.error === 'aborted' || e.error === 'no-speech') return;
+        settle(() =>
+          h.onError(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'The microphone is blocked for this site. You can type instead.' : BROKEN),
         );
       };
       r.onend = () => {
         note('  end');
-        ended();
-        if (mine()) settle(() => h.onDone(heard));
+        ended(r);
+        settle(() => (heard.trim() ? h.onDone(heard) : h.onError(DEAF)));
       };
+      shared.rec = r;
       try {
         note(`  start() on recognizer #${made}`);
         r.start();
       } catch (err) {
         note(`  start() threw: ${err instanceof Error ? err.name : String(err)}`);
-        return fail('Voice isn’t working right now. You can type instead.');
+        ended(r);
+        return settle(() => h.onError(BROKEN));
       }
-      shared.running = true;
-      // Nothing heard yet: ask it to stop. If even that never ends the session, it is wedged: drop it.
       timer = setTimeout(() => {
         if (heard) return;
-        note('  nothing heard for 8s: stop()');
-        try { r.stop(); } catch {}
-        timer = setTimeout(() => {
-          if (shared.rec === r) shared.rec = null;
-          ended();
-          fail(STUCK);
-        }, END_MS);
+        note('  nothing heard for 8s: offering typing');
+        settle(() => h.onError(DEAF));
       }, SILENCE_MS);
     };
 
-    if (!shared.usedOnce) whenIdle(begin);
-    else
-      void holdMicrophone().then((release) => {
-        if (settled || !mine()) return release?.();
-        releaseMic = release;
-        whenIdle(begin);
-      });
+    chime();
+    silentCue(() => setTimeout(() => whenIdle(begin), AFTER_CUE_MS));
     return true;
   }, []);
 
-  const stop = useCallback(() => {
-    note('  stop() from the mic button');
-    if (shared.running) try { shared.rec?.stop(); } catch {}
-  }, []);
-  const cancel = useCallback(() => cancelCurrent.current?.(), []);
+  const finish = useCallback(() => current.current?.finish(), []);
+  const cancel = useCallback(() => current.current?.cancel(), []);
 
-  return { supported, start, stop, cancel };
+  return { supported, start, stop: finish, cancel };
 }
