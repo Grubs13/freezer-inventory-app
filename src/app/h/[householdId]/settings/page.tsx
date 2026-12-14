@@ -3,6 +3,7 @@ import {
   addFreezer, cancelInvite, deleteFreezer, deleteHousehold, inviteMember, inviteNewOwner, removeMember, renameFreezer, renameHousehold, setRole, signOut,
 } from '@/app/actions';
 import { ThemeSwitch } from '@/components/frostbox/ThemeSwitch';
+import { VoiceLog } from '@/components/frostbox/VoiceLog';
 import { requireUser } from '@/lib/supabase/server';
 
 type Params = { params: Promise<{ householdId: string }>; searchParams: Promise<{ error?: string; notice?: string }> };
@@ -153,6 +154,10 @@ export default async function SettingsPage({ params, searchParams }: Params) {
           </form>
         </Section>
       )}
+
+      <Section title="Voice log">
+        <VoiceLog />
+      </Section>
 
       <Section title="Leave or delete">
         <div className="card stack">
