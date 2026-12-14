@@ -42,6 +42,8 @@ export function VoiceSheet({ mode, items, today, freezerName, onSave, onClose }:
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [explainMic, setExplainMic] = useState(false);
+  /** The microphone is live. Until then, listening is still starting. */
+  const [micLive, setMicLive] = useState(false);
   const started = useRef(false);
 
   function understand(text: string, from: Source) {
@@ -81,6 +83,7 @@ export function VoiceSheet({ mode, items, today, freezerName, onSave, onClose }:
   function listen() {
     setError('');
     setTranscript('');
+    setMicLive(false);
     try {
       if (!localStorage.getItem(MIC_NOTE_KEY)) {
         setExplainMic(true);
@@ -89,6 +92,7 @@ export function VoiceSheet({ mode, items, today, freezerName, onSave, onClose }:
     } catch {}
     const ok = speech.start({
       onText: setTranscript,
+      onReady: () => setMicLive(true),
       onDone: (text) => (text.trim() ? understand(text, 'voice') : (setError('Didn’t hear anything. Try again, or type it.'), setPhase('typing'))),
       onError: (message) => {
         setError(message);
@@ -138,7 +142,7 @@ export function VoiceSheet({ mode, items, today, freezerName, onSave, onClose }:
   }
 
   const eyebrow =
-    phase === 'listening' ? <><Wave className="fb-wave--inline" />Listening…</>
+    phase === 'listening' ? (micLive ? <><Wave className="fb-wave--inline" />Listening…</> : <><Icon name="mic" size={14} />Getting ready…</>)
       : phase === 'typing' ? <><Icon name="note" size={14} />Type or dictate</>
         : phase === 'answer' ? <><Icon name="search" size={14} />In this freezer</>
           : phase === 'pick' ? <><Icon name="upload" size={14} />Import from file</>
@@ -158,7 +162,7 @@ export function VoiceSheet({ mode, items, today, freezerName, onSave, onClose }:
           <>
             {explainMic && <p className="fb-sheet__perm">Your browser will ask to use the microphone. Its speech service turns what you say into text.</p>}
             <p className="fb-sheet__transcript is-live" aria-live="polite">
-              {transcript || <span className="fb-sheet__hint">Try “add two bags of frozen peas” or “we used the lasagna”.</span>}
+              {transcript || <span className="fb-sheet__hint">{micLive ? 'Speak now. Try “add two bags of frozen peas” or “we used the lasagna”.' : 'Wait for the chime, then speak.'}</span>}
             </p>
             <div className="fb-sheet__center">
               <VoiceButton state="listening" size="lg" onClick={speech.stop} />

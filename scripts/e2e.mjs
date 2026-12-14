@@ -20,6 +20,7 @@ const fakeSpeech = () => {
     start() {
       if (this.running) throw new DOMException('recognition has already started', 'InvalidStateError');
       this.running = true;
+      setTimeout(() => this.running && this.onaudiostart?.(), 50);
       if (window.__deaf) return;
       setTimeout(() => {
         if (!this.running) return;
@@ -48,7 +49,7 @@ const fakeSpeech = () => {
   }
   // The listening cue: end straight away, as a phone with speech synthesis would shortly after.
   Object.defineProperty(window, 'speechSynthesis', {
-    value: { cancel() {}, speak(u) { setTimeout(() => u.onend?.(), 10); } },
+    value: { speaking: false, pending: false, cancel() {}, speak(u) { setTimeout(() => (u.onstart?.(), setTimeout(() => u.onend?.(), 10)), 10); } },
     configurable: true,
   });
 };
