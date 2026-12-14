@@ -47,24 +47,31 @@ function recognitionClass(): (new () => Recognition) | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-type Handlers = { onText: (text: string) => void; onDone: (text: string) => void; onError: (message: string) => void };
+type Handlers = {
+  onText: (text: string) => void;
+  onDone: (text: string) => void;
+  onError: (message: string) => void;
+  /** The microphone is live: speak now. */
+  onReady: () => void;
+};
 
 /** With nothing heard for this long, the session gives up and offers typing. */
 const SILENCE_MS = 8000;
 /** How long a new session waits for the last one to end by itself before cutting it off. */
 const IDLE_MS = 2000;
-/** The gap between the cue ending and listening starting. */
-const AFTER_CUE_MS = 400;
-/** Most a cue that never reports its end can hold up listening. */
-const CUE_MS = 1500;
+/** How long after the cue starts playing listening starts, unless the cue ends sooner. */
+const AFTER_CUE_START_MS = 300;
+/** Most a cue that never starts can hold up listening. */
+const CUE_MS = 1000;
 
 const DEAF = 'Didn’t pick anything up. Tap the mic on your keyboard to dictate, or try again.';
 const BROKEN = 'Voice isn’t working right now. You can type instead.';
 
 /**
  * iPhones (every browser there runs WebKit) hear only the first recognition session on a page: later ones report
- * audiostart and then nothing (WebKit bug 321436). A reported workaround, used here: play speech synthesis first,
- * start a new recognizer shortly after it ends, and never cut a session short with stop() or abort().
+ * audiostart and then nothing (WebKit bug 321436). A reported workaround, used here: play speech synthesis, then
+ * start a new recognizer, and never cut a session that may still hear with stop() or abort(). On an iPhone, a
+ * session whose cue never played heard nothing, and one started while the cue played heard fine.
  */
 let made = 0;
 
@@ -108,52 +115,78 @@ function whenIdle(next: () => void) {
   }, IDLE_MS);
 }
 
-/** A soft rising chime, so it is clear listening is about to start. Must run during the tap. */
-function chime() {
+/**
+ * A soft rising chime that means "speak now". The audio context has to be made during the tap; `play` can then run
+ * later, once the microphone is live.
+ */
+function prepareChime(): { play: () => void } {
   const w = window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
   const Ctx = w.AudioContext ?? w.webkitAudioContext;
-  if (!Ctx) return;
+  let ctx: AudioContext | null = null;
   try {
-    const ctx = new Ctx();
-    void ctx.resume();
-    const t = ctx.currentTime;
-    for (const [freq, at] of [[659.25, 0], [880, 0.11]] as const) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0, t + at);
-      gain.gain.linearRampToValueAtTime(0.12, t + at + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.22);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(t + at);
-      osc.stop(t + at + 0.24);
-    }
-    setTimeout(() => void ctx.close().catch(() => {}), 500);
+    ctx = Ctx ? new Ctx() : null;
+    void ctx?.resume();
   } catch (err) {
-    note(`  chime failed: ${err instanceof Error ? err.name : String(err)}`);
+    note(`  chime unavailable: ${err instanceof Error ? err.name : String(err)}`);
   }
+  let played = false;
+  // Release the audio context even if the microphone never goes live.
+  const release = setTimeout(() => void ctx?.close().catch(() => {}), 20000);
+  return {
+    play: () => {
+      if (played || !ctx) return;
+      played = true;
+      try {
+        const t = ctx.currentTime;
+        for (const [freq, at] of [[659.25, 0], [880, 0.11]] as const) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0, t + at);
+          gain.gain.linearRampToValueAtTime(0.12, t + at + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.22);
+          osc.connect(gain).connect(ctx.destination);
+          osc.start(t + at);
+          osc.stop(t + at + 0.24);
+        }
+        const done = ctx;
+        clearTimeout(release);
+        setTimeout(() => void done.close().catch(() => {}), 500);
+      } catch (err) {
+        note(`  chime failed: ${err instanceof Error ? err.name : String(err)}`);
+      }
+    },
+  };
 }
 
-/** Silent speech synthesis: the workaround's trigger. Calls `done` when it ends, or after CUE_MS. Must run during the tap. */
-function silentCue(done: () => void) {
+/**
+ * Silent speech synthesis: the workaround's trigger. Calls `go` shortly after it starts playing, when it ends, or
+ * after CUE_MS if it never starts, whichever comes first. Must run during the tap.
+ */
+function silentCue(go: () => void) {
   let called = false;
   const finish = (why: string) => {
     if (called) return;
     called = true;
     note(`  cue ${why}`);
-    done();
+    go();
   };
-  setTimeout(() => finish('timed out'), CUE_MS);
+  const giveUp = setTimeout(() => finish('never started'), CUE_MS);
   if (typeof speechSynthesis === 'undefined' || typeof SpeechSynthesisUtterance === 'undefined') return finish('unavailable');
   try {
-    const u = new SpeechSynthesisUtterance('listening');
+    const u = new SpeechSynthesisUtterance('ok');
     u.volume = 0;
     u.lang = navigator.language || 'en-US';
-    u.onstart = () => note('  cue started');
+    u.onstart = () => {
+      clearTimeout(giveUp);
+      note('  cue started');
+      setTimeout(() => finish('playing'), AFTER_CUE_START_MS);
+    };
     u.onend = () => finish('ended');
     u.onerror = (e) => finish(`error: ${e.error}`);
-    speechSynthesis.cancel();
+    // Cancelling right before speaking can swallow the new utterance, so only clear one that is stuck.
+    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
     speechSynthesis.speak(u);
   } catch (err) {
     finish(`threw: ${err instanceof Error ? err.name : String(err)}`);
@@ -216,6 +249,12 @@ export function useSpeech() {
       const r = newRecognizer();
       if (!r) return settle(() => h.onError(BROKEN));
       for (const stage of STAGES) r[stage] = () => note(`  ${stage.slice(2)}`);
+      r.onaudiostart = () => {
+        note('  audiostart');
+        if (settled) return;
+        chime.play();
+        h.onReady();
+      };
       r.onresult = (e) => {
         heard = Array.from({ length: e.results.length }, (_, i) => e.results[i][0].transcript).join('');
         note(`  result: "${heard}"`);
@@ -243,15 +282,17 @@ export function useSpeech() {
         ended(r);
         return settle(() => h.onError(BROKEN));
       }
+      // Nothing heard: this session is deaf. End it now, so it can't wake during the next session and take its words.
       timer = setTimeout(() => {
         if (heard) return;
-        note('  nothing heard for 8s: offering typing');
+        note('  nothing heard for 8s: abort() and offer typing');
+        try { r.abort(); } catch {}
         settle(() => h.onError(DEAF));
       }, SILENCE_MS);
     };
 
-    chime();
-    silentCue(() => setTimeout(() => whenIdle(begin), AFTER_CUE_MS));
+    const chime = prepareChime();
+    silentCue(() => whenIdle(begin));
     return true;
   }, []);
 
