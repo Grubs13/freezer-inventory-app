@@ -19,7 +19,7 @@ A shared inventory for a deep freeze. Use it from any phone or computer, and add
 | App | Next.js 16 (App Router), React 19, installable as a home-screen app |
 | Design | The Frostbox design system: tokens in `design/frostbox/tokens.json`, components in `src/components/frostbox/` |
 | Data and sign-in | Supabase: Postgres with row level security, email codes, realtime updates |
-| Voice | The browser's speech recognition where available, or the phone keyboard's microphone. A local rules parser (`src/lib/parse.ts`) turns the words into actions. There is no AI service and no API key. |
+| Voice | The phone keyboard's microphone: the mic button opens the command box with the keyboard up, and you dictate into it. A local rules parser (`src/lib/parse.ts`) turns the words into actions. There is no AI service and no API key. |
 | Hosting | Vercel (app) and Supabase (database), both on free tiers |
 
 ## Design system
@@ -113,4 +113,4 @@ Sign in with your email. The app emails a 6-digit code, which you type into the 
 
 ## Voice
 
-The microphone button uses the browser's speech recognition. It works well in Chrome on Android and desktop. On iPhone it varies, especially from the home-screen app. When there is no mic button, tap the microphone on the keyboard and speak into the command box instead. Either way, the same parser reads the words and you confirm before anything saves.
+The microphone button opens the command box with the keyboard up. Tap the microphone on the keyboard and speak, then tap Review. The parser reads the words, and you confirm before anything saves. The app doesn't use the browser's speech recognition: on iPhones it hears only the first time a page uses it (WebKit bug 321436).

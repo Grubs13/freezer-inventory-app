@@ -104,6 +104,10 @@ input, select, textarea { font: inherit; color: inherit; }
 .fb-sheet__type { display: grid; gap: var(--space-2); margin: var(--space-3) 0 var(--space-4); }
 .fb-sheet__type textarea { min-height: 96px; resize: vertical; font-size: 17px; line-height: 24px; }
 .fb-sheet__perm { margin: 0 0 var(--space-3); font-size: 13px; color: var(--ink-muted); }
+.fb-dictate { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3); border-radius: var(--radius-md); background: var(--frost-soft); }
+.fb-dictate__icon { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--radius-full); background: var(--frost); color: var(--on-frost); }
+.fb-dictate__title { margin: 0; font-weight: 600; font-size: 15px; line-height: 20px; color: var(--ink); }
+.fb-dictate__eg { margin: 2px 0 0; font-size: 13px; color: var(--ink-muted); }
 .fb-sheet__answer { margin: 0 0 var(--space-5); display: grid; gap: var(--space-2); }
 .fb-sheet__alt { display: block; margin: var(--space-3) auto 0; border: 0; background: none; color: var(--frost); font-weight: 500; cursor: pointer; }
 .fb-sheet__foot .fb-btn--secondary { flex: none; }

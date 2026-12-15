@@ -12,48 +12,6 @@ const stranger = `stranger-${run}@test.dev`;
 
 const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SECRET_KEY, { auth: { persistSession: false } });
 
-// Stands in for the browser's speech service: "hears" whatever window.__say holds.
-const fakeSpeech = () => {
-  window.__say = '';
-  // Hears `__say` unless `__deaf` is set, which acts like an iPhone session that hears nothing.
-  const Fake = class {
-    start() {
-      if (this.running) throw new DOMException('recognition has already started', 'InvalidStateError');
-      this.running = true;
-      setTimeout(() => this.running && this.onaudiostart?.(), 50);
-      if (window.__deaf) return;
-      setTimeout(() => {
-        if (!this.running) return;
-        const results = [Object.assign([{ transcript: window.__say }], { isFinal: true })];
-        this.onresult?.({ results });
-        this.end();
-      }, 200);
-    }
-    end() {
-      this.running = false;
-      this.onend?.();
-    }
-    stop() {
-      if (this.running) setTimeout(() => this.end(), 20);
-    }
-    abort() {
-      if (!this.running) return;
-      setTimeout(() => {
-        this.onerror?.({ error: 'aborted' });
-        this.end();
-      }, 20);
-    }
-  };
-  for (const name of ['SpeechRecognition', 'webkitSpeechRecognition']) {
-    Object.defineProperty(window, name, { value: Fake, configurable: true, writable: true });
-  }
-  // The listening cue: end straight away, as a phone with speech synthesis would shortly after.
-  Object.defineProperty(window, 'speechSynthesis', {
-    value: { speaking: false, pending: false, cancel() {}, speak(u) { setTimeout(() => (u.onstart?.(), setTimeout(() => u.onend?.(), 10)), 10); } },
-    configurable: true,
-  });
-};
-
 async function latestMail(to, since, subject = /./) {
   for (let i = 0; i < 40; i++) {
     const res = await fetch(`${MAIL}/api/v1/search?query=${encodeURIComponent(`to:"${to}"`)}`);
@@ -67,7 +25,6 @@ async function latestMail(to, since, subject = /./) {
 
 async function phone(browser, options = {}) {
   const context = await browser.newContext({ ...devices['iPhone 13'], ...options });
-  await context.addInitScript(fakeSpeech);
   return context.newPage();
 }
 
@@ -99,10 +56,13 @@ async function shot(page, name) {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
 }
 
-/** Tap the voice button, "say" the sentence, and wait for the review. */
+/** Tap the voice button, dictate the sentence, and wait for the review. */
 async function say(page, sentence) {
-  await page.evaluate((s) => (window.__say = s), sentence);
   await page.getByRole('button', { name: 'Add or remove by voice' }).click();
+  // Keyboard dictation puts the words in the text box.
+  const box = page.getByRole('dialog', { name: 'Voice input' }).getByRole('textbox', { name: 'What changed in the freezer' });
+  await box.fill(sentence);
+  await box.press('Enter');
   await page.getByRole('dialog', { name: 'Voice input' }).getByText(/Review changes|In this freezer/).waitFor().catch(async (e) => {
     await shot(page, 'failed-say');
     throw e;

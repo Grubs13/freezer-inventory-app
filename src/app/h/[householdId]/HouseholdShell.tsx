@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useOptimistic, useRef, useState } from 'react';
 import { TabBar, Toast, type Tab } from '@/components/frostbox/inventory';
 import { Icon, Mark } from '@/components/frostbox/ui';
-import { VoiceSheet, type VoiceMode } from '@/components/frostbox/VoiceSheet';
+import { raiseKeyboard, VoiceSheet, type VoiceMode } from '@/components/frostbox/VoiceSheet';
 import { localToday, type Draft, type InventoryItem, type Source } from '@/lib/domain';
 import { apply, applyActions, editItem, editPack, loadInventory, toActions, type Action, type Applied, type ItemPatch, type PackPatch } from '@/lib/inventory';
 import { freezerCookie, setPref, TZ_COOKIE } from '@/lib/prefs';
@@ -164,7 +164,12 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
   ];
   const active = tapped ?? tabs.find((t) => t.href !== base && pathname.startsWith(t.href))?.id ?? 'inventory';
 
-  const value: Household = { household, freezers, freezer, setFreezerId, items: shown, inFreezer, today, busy, change, fixItem, fixPack, openVoice: setVoice };
+  const openVoice = (mode: VoiceMode) => {
+    if (mode === 'voice') raiseKeyboard();
+    setVoice(mode);
+  };
+
+  const value: Household = { household, freezers, freezer, setFreezerId, items: shown, inFreezer, today, busy, change, fixItem, fixPack, openVoice };
 
   return (
     <div className="shell">
@@ -188,7 +193,7 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
       </main>
 
       <div className="shell__tabs">
-        <TabBar items={tabs} active={active} onSelect={setTapped} onVoice={() => setVoice('voice')} voiceState={voice === 'voice' ? 'listening' : busy ? 'processing' : 'idle'} />
+        <TabBar items={tabs} active={active} onSelect={setTapped} onVoice={() => openVoice('voice')} voiceState={voice === 'voice' ? 'listening' : busy ? 'processing' : 'idle'} />
       </div>
 
       {voice && (
