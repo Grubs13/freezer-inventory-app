@@ -69,9 +69,9 @@ const BROKEN = 'Voice isn’t working right now. You can type instead.';
 
 /**
  * iPhones (every browser there runs WebKit) hear only the first recognition session on a page: later ones report
- * audiostart and then nothing (WebKit bug 321436). A reported workaround, used here: play speech synthesis, then
- * start a new recognizer, and never cut a session that may still hear with stop() or abort(). On an iPhone, a
- * session whose cue never played heard nothing, and one started while the cue played heard fine.
+ * audiostart and then nothing (WebKit bug 321436). Two things helped on an iPhone. Speech synthesis played before
+ * each new recognizer. And a session after one that was cut off with abort() heard, while one after a session that
+ * ended by itself heard nothing. So every session is cut off with abort() as soon as it is done.
  */
 let made = 0;
 
@@ -240,8 +240,15 @@ export function useSpeech() {
     let heard = '';
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let rec: Recognition | null = null;
 
-    // Settling hands the result to the sheet. The recognizer is left to end by itself.
+    /** Ends this session's recognizer with abort() before it can end by itself. */
+    const cut = (why: string) => {
+      if (!rec || shared.rec !== rec) return;
+      note(`  abort() ${why}`);
+      try { rec.abort(); } catch {}
+    };
+    // Settling hands the result to the sheet.
     const settle = (finish: () => void) => {
       if (settled) return;
       settled = true;
@@ -253,10 +260,12 @@ export function useSpeech() {
       finish: () => {
         note('  finished from the mic button');
         settle(() => h.onDone(heard));
+        cut('after the mic button');
       },
       cancel: () => {
         note('  cancelled');
         settle(() => {});
+        cut('after cancel');
       },
     };
     current.current = me;
@@ -265,7 +274,13 @@ export function useSpeech() {
       if (settled) return;
       const r = newRecognizer();
       if (!r) return settle(() => h.onError(BROKEN));
+      rec = r;
       for (const stage of STAGES) r[stage] = () => note(`  ${stage.slice(2)}`);
+      // A pause ends the session: cut it off before it ends by itself. onend then hands over what was heard.
+      r.onspeechend = () => {
+        note('  speechend');
+        cut('when speech ended');
+      };
       r.onaudiostart = () => {
         note('  audiostart');
         if (settled) return;
@@ -302,9 +317,9 @@ export function useSpeech() {
       // Nothing heard: this session is deaf. End it now, so it can't wake during the next session and take its words.
       timer = setTimeout(() => {
         if (heard) return;
-        note('  nothing heard for 8s: abort() and offer typing');
-        try { r.abort(); } catch {}
+        note('  nothing heard for 8s: offering typing');
         settle(() => h.onError(DEAF));
+        cut('after hearing nothing');
       }, SILENCE_MS);
     };
 
