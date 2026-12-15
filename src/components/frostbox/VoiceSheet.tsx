@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Button, cx, Icon, IconButton, VoiceButton, Wave } from './ui';
-import { useSpeech } from './useSpeech';
+import { flushSync } from 'react-dom';
+import { Button, cx, Icon, IconButton } from './ui';
 import {
   CATEGORIES, UNITS, addedLabel, categoryOf, formatAmount, formatNumber, shortDate, total, unitWord,
   type Category, type Draft, type InventoryItem, type Source, type Unit,
@@ -11,7 +11,7 @@ import { parseCommand, type Question } from '@/lib/parse';
 import { readSpreadsheet, rowsToDrafts, UnreadableSpreadsheet } from '@/lib/spreadsheet';
 
 export type VoiceMode = 'voice' | 'type' | 'add' | 'import';
-type Phase = 'listening' | 'typing' | 'review' | 'answer' | 'pick';
+type Phase = 'typing' | 'review' | 'answer' | 'pick';
 type ImportInfo = { file: string; undated: string[]; skipped: number[] };
 
 type Props = {
@@ -25,10 +25,23 @@ type Props = {
 };
 
 const blankAdd = (today: string): Draft => ({ kind: 'add', name: '', quantity: 1, unit: 'pack', category: 'other', frozenOn: today });
-const MIC_NOTE_KEY = 'frostbox:mic-explained';
+
+/**
+ * Voice input is the keyboard's own dictation. iPhones raise the keyboard only for a field focused during the tap,
+ * and the sheet mounts after the tap. So the tap focuses a hidden field at once, and the sheet's text box takes the
+ * focus, and the keyboard, from it.
+ */
+export function raiseKeyboard() {
+  const proxy = document.createElement('input');
+  proxy.setAttribute('aria-hidden', 'true');
+  proxy.tabIndex = -1;
+  Object.assign(proxy.style, { position: 'fixed', top: '0', left: '0', width: '1px', height: '1px', opacity: '0', fontSize: '16px' });
+  document.body.appendChild(proxy);
+  proxy.focus();
+  setTimeout(() => proxy.remove(), 1000);
+}
 
 export function VoiceSheet({ mode, items, today, freezerName, onSave, onClose }: Props) {
-  const speech = useSpeech();
   const [phase, setPhase] = useState<Phase>(mode === 'add' ? 'review' : mode === 'import' ? 'pick' : 'typing');
   const [transcript, setTranscript] = useState('');
   const [typed, setTyped] = useState('');
@@ -41,10 +54,7 @@ export function VoiceSheet({ mode, items, today, freezerName, onSave, onClose }:
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [explainMic, setExplainMic] = useState(false);
-  /** The microphone is live. Until then, listening is still starting. */
-  const [micLive, setMicLive] = useState(false);
-  const started = useRef(false);
+  const textBox = useRef<HTMLTextAreaElement>(null);
 
   function understand(text: string, from: Source) {
     const result = parseCommand(text, items, today);
@@ -80,34 +90,6 @@ export function VoiceSheet({ mode, items, today, freezerName, onSave, onClose }:
     }
   }
 
-  function listen() {
-    setError('');
-    setTranscript('');
-    setMicLive(false);
-    try {
-      if (!localStorage.getItem(MIC_NOTE_KEY)) {
-        setExplainMic(true);
-        localStorage.setItem(MIC_NOTE_KEY, '1');
-      }
-    } catch {}
-    const ok = speech.start({
-      onText: setTranscript,
-      onReady: () => setMicLive(true),
-      onDone: (text) => (text.trim() ? understand(text, 'voice') : (setError('Didn’t hear anything. Try again, or type it.'), setPhase('typing'))),
-      onError: (message) => {
-        setError(message);
-        setPhase('typing');
-      },
-    });
-    setPhase(ok ? 'listening' : 'typing');
-  }
-
-  useEffect(() => {
-    if (started.current || mode !== 'voice') return;
-    started.current = true;
-    if (speech.supported) listen();
-  });
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
     window.addEventListener('keydown', onKey);
@@ -115,18 +97,17 @@ export function VoiceSheet({ mode, items, today, freezerName, onSave, onClose }:
   });
 
   function close() {
-    speech.cancel();
     onClose();
   }
 
+  /** Back to the text box with the keyboard up. Runs during the tap, so the focus raises the keyboard. */
   function sayAgain() {
     setDrafts([]);
     setQuestion(null);
-    if (speech.supported) listen();
-    else {
-      setTyped(transcript);
-      setPhase('typing');
-    }
+    setError('');
+    setTyped('');
+    flushSync(() => setPhase('typing'));
+    textBox.current?.focus();
   }
 
   const update = (i: number, patch: Partial<Draft>) => setDrafts((l) => l.map((d, j) => (j === i ? ({ ...d, ...patch } as Draft) : d)));
@@ -142,8 +123,7 @@ export function VoiceSheet({ mode, items, today, freezerName, onSave, onClose }:
   }
 
   const eyebrow =
-    phase === 'listening' ? (micLive ? <><Wave className="fb-wave--inline" />Listening…</> : <><Icon name="mic" size={14} />Getting ready…</>)
-      : phase === 'typing' ? <><Icon name="note" size={14} />Type or dictate</>
+    phase === 'typing' ? (mode === 'voice' ? <><Icon name="mic" size={14} />Speak or type</> : <><Icon name="note" size={14} />Type or dictate</>)
         : phase === 'answer' ? <><Icon name="search" size={14} />In this freezer</>
           : phase === 'pick' ? <><Icon name="upload" size={14} />Import from file</>
             : <><Icon name="check" size={14} />{mode === 'import' ? `Review import${freezerName ? ` into ${freezerName}` : ''}` : mode === 'add' && !transcript ? 'Add item' : 'Review changes'}</>;
@@ -158,29 +138,23 @@ export function VoiceSheet({ mode, items, today, freezerName, onSave, onClose }:
           <IconButton icon="x" label="Close" size="sm" onClick={close} />
         </div>
 
-        {phase === 'listening' && (
-          <>
-            {explainMic && <p className="fb-sheet__perm">Your browser will ask to use the microphone. Its speech service turns what you say into text.</p>}
-            <p className="fb-sheet__transcript is-live" aria-live="polite">
-              {transcript || <span className="fb-sheet__hint">{micLive ? 'Speak now. Try “add two bags of frozen peas” or “we used the lasagna”.' : 'Wait for the chime, then speak.'}</span>}
-            </p>
-            <div className="fb-sheet__center">
-              <VoiceButton state="listening" size="lg" onClick={speech.stop} />
-              <div className="fb-sheet__tip">Tap to finish</div>
-            </div>
-            <button type="button" className="fb-sheet__alt" onClick={() => { speech.cancel(); setTyped(transcript); setPhase('typing'); }}>Type instead</button>
-          </>
-        )}
-
         {phase === 'typing' && (
-          <form className="fb-sheet__type" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) understand(typed, 'manual'); }}>
+          <form className="fb-sheet__type" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) understand(typed, mode === 'voice' ? 'voice' : 'manual'); }}>
             {error && <p className="fb-sheet__error" role="alert">{error}</p>}
+            {mode === 'voice' && !typed && (
+              <div className="fb-dictate">
+                <span className="fb-dictate__icon" aria-hidden><Icon name="mic" size={18} /></span>
+                <div>
+                  <p className="fb-dictate__title">Tap the mic on your keyboard and say what changed.</p>
+                  <p className="fb-dictate__eg">Like “add two bags of frozen peas” or “we used the lasagna”.</p>
+                </div>
+              </div>
+            )}
             <label className="sr-only" htmlFor="voice-text">What changed in the freezer</label>
-            <textarea id="voice-text" className="input" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)}
+            <textarea id="voice-text" ref={textBox} className="input" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }}
               placeholder="Add two packs of chicken thighs, took out a pizza" />
             <div className="fb-sheet__foot">
-              {speech.supported && <Button size="lg" icon="mic" onClick={listen}>Speak</Button>}
               <Button type="submit" variant="primary" size="lg" block disabled={!typed.trim()}>Review</Button>
             </div>
           </form>
