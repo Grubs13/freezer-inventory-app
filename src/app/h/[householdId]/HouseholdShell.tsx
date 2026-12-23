@@ -17,6 +17,7 @@ import {
 import { freezerCookie, setPref, TZ_COOKIE, WIDE_COOKIE } from '@/lib/prefs';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import type { Change } from '@/lib/views';
+import { startWorker, tellWorker } from '@/lib/worker';
 
 type Freezer = { id: string; name: string };
 
@@ -117,14 +118,30 @@ export function HouseholdShell({ loaded, userId, initialFreezerId, initialToday,
     const next = await loadHousehold(supabase, household.id).catch(() => undefined);
     if (load !== loads.current || next === undefined) return;
     if (next === null) {
-      // The household is gone, or no longer theirs.
+      // The household is gone, or no longer theirs. The query keeps the worker from answering with its kept page.
+      tellWorker({ type: 'changing', path: `/h/${household.id}` });
       window.location.assign('/?all=1');
       return;
     }
     startTransition(() => setData((shown) => (JSON.stringify(shown) === JSON.stringify(next) ? shown : next)));
   }, [supabase, household.id]);
 
+  // The page may have been drawn from the copy on this device, so catch up as soon as it runs.
+  useEffect(() => {
+    void refresh();
+    void startWorker();
+  }, [refresh]);
+
+  // What the kept page would draw. When that changes, the worker fetches the page again.
   const base = `/h/${household.id}`;
+  const drawn = useMemo(() => JSON.stringify([data, freezerId, wide, timeZone]), [data, freezerId, wide, timeZone]);
+  const kept = useRef(drawn);
+  useEffect(() => {
+    if (kept.current === drawn) return;
+    kept.current = drawn;
+    tellWorker({ type: 'changed', path: base });
+  }, [drawn, base]);
+
   useEffect(() => {
     // One save can insert a movement per pack, so a burst of events becomes one reload.
     let pending: ReturnType<typeof setTimeout> | undefined;
@@ -163,6 +180,7 @@ export function HouseholdShell({ loaded, userId, initialFreezerId, initialToday,
     const queue = saves.current;
     queue.waiting++;
     setBusy(true);
+    tellWorker({ type: 'changing', path: `/h/${household.id}` });
     startTransition(async () => {
       preview(actions);
       const saved = queue.last.then(() => apply(supabase, target, actions, source));
@@ -173,7 +191,7 @@ export function HouseholdShell({ loaded, userId, initialFreezerId, initialToday,
       if (queue.waiting === 0) setBusy(false);
       resolve(result);
     });
-  }), [supabase, refresh, preview]);
+  }), [supabase, household.id, refresh, preview]);
 
   const change = useCallback(async (c: Change, source: Source = 'manual') => {
     const result = await run(freezerId, c.actions, source);

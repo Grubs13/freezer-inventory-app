@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 import { Button, Mark } from '@/components/frostbox/ui';
 import { supabaseBrowser } from '@/lib/supabase/client';
+import { tellWorker } from '@/lib/worker';
 
 export default function LoginPage() {
   return (
@@ -21,6 +22,9 @@ function Login() {
   const [step, setStep] = useState<'email' | 'code'>('email');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(params.get('error') ? 'That sign-in link has expired. Ask for a new one.' : '');
+
+  // Whoever was signed in before leaves nothing behind on this device.
+  useEffect(() => tellWorker({ type: 'signed-out' }), []);
 
   // Email links land here: invites carry the session in the URL hash, sign-in links carry a code.
   useEffect(() => {
