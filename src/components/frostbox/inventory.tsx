@@ -3,8 +3,9 @@
 import Link from 'next/link';
 import { Fragment, useState } from 'react';
 import { Badge, Button, cx, Icon, QuantityStepper, VoiceButton, type IconName, type VoiceState } from './ui';
-import { initials, type Freshness, type Source } from '@/lib/domain';
-import type { PackPatch } from '@/lib/inventory';
+import { monthDay, initials, type Freshness, type Source } from '@/lib/domain';
+import { ShellLink } from './ShellLink';
+import { isUnsaved, type PackPatch } from '@/lib/inventory';
 
 /** One pack as the components show it. Dates arrive already formatted. */
 export type LotView = {
@@ -46,15 +47,15 @@ export function ItemRow({ name, category, qty, unit, added, status, lots, href, 
         {many && <span className="fb-item__stack">{lots.length}</span>}
       </div>
       {href ? (
-        <Link href={href} className="fb-item__main" aria-label={`Open ${name}`}>{main}</Link>
+        <ShellLink href={href} className="fb-item__main" aria-label={`Open ${name}`}>{main}</ShellLink>
       ) : (
         <div className="fb-item__main">{main}</div>
       )}
       <QuantityStepper size="sm" value={qty} unit={unit} onChange={(n) => onQtyChange?.(n)} label={`Quantity of ${name}`} trashAtOne disabled={disabled || !onQtyChange} />
       {href && (
-        <Link href={href} className="fb-item__chev" aria-hidden tabIndex={-1}>
+        <ShellLink href={href} className="fb-item__chev" aria-hidden tabIndex={-1}>
           <Icon name="chevronRight" size={16} />
-        </Link>
+        </ShellLink>
       )}
     </div>
   );
@@ -63,11 +64,11 @@ export function ItemRow({ name, category, qty, unit, added, status, lots, href, 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function dateParts(iso: string): [string, string] {
-  const d = new Date(`${iso}T12:00:00`);
-  return [d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase(), String(d.getDate())];
+  const [month, day] = monthDay.format(new Date(`${iso}T12:00:00`)).split(' ');
+  return [month.toUpperCase(), day];
 }
 
-export function LotList({ lots, unit, title = 'Packs', onAdd, onQtyChange, onEdit, disabled }: {
+export function LotList({ lots, unit, title = 'Packs', onAdd, onQtyChange, onEdit }: {
   lots: LotView[];
   unit?: string;
   title?: string | false;
@@ -75,7 +76,6 @@ export function LotList({ lots, unit, title = 'Packs', onAdd, onQtyChange, onEdi
   onQtyChange?: (lot: LotView, n: number) => void;
   /** Correct one pack's date in or best-by. Resolves to an error message or null. */
   onEdit?: (lot: LotView, patch: PackPatch) => Promise<string | null>;
-  disabled?: boolean;
 }) {
   const sum = lots.reduce((n, l) => n + l.qty, 0);
   const [editing, setEditing] = useState<string | null>(null);
@@ -90,7 +90,7 @@ export function LotList({ lots, unit, title = 'Packs', onAdd, onQtyChange, onEdi
               {unit ? ` · ${Number.isInteger(sum) ? sum : sum.toFixed(2)} ${unit} total` : ''} · oldest first
             </div>
           </div>
-          {onAdd && <Button size="sm" icon="plus" onClick={onAdd} disabled={disabled}>Add a pack</Button>}
+          {onAdd && <Button size="sm" icon="plus" onClick={onAdd}>Add a pack</Button>}
         </div>
       )}
       <ul className="fb-lots__list">
@@ -125,7 +125,7 @@ export function LotList({ lots, unit, title = 'Packs', onAdd, onQtyChange, onEdi
                 )}
               </div>
               <QuantityStepper size="sm" value={l.qty} unit={l.unit} onChange={(n) => onQtyChange?.(l, n)}
-                label={`Quantity in pack ${l.added.toLowerCase()}`} trashAtOne disabled={disabled || !onQtyChange} />
+                label={`Quantity in pack ${l.added.toLowerCase()}`} trashAtOne disabled={!onQtyChange || isUnsaved(l.id)} />
               {editing === l.id && onEdit && <PackEditor lot={l} onSave={onEdit} onClose={() => setEditing(null)} />}
             </li>
           );
@@ -186,11 +186,10 @@ export type InventoryRow = {
   lots: LotView[];
 };
 
-export function InventoryTable({ rows, onQtyChange, onLotQtyChange, disabled }: {
+export function InventoryTable({ rows, onQtyChange, onLotQtyChange }: {
   rows: InventoryRow[];
   onQtyChange: (row: InventoryRow, n: number) => void;
   onLotQtyChange: (row: InventoryRow, lot: LotView, n: number) => void;
-  disabled?: boolean;
 }) {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   return (
@@ -217,7 +216,7 @@ export function InventoryTable({ rows, onQtyChange, onLotQtyChange, disabled }: 
                         </button>
                       ) : <span className="fb-table__toggle-sp" />}
                       <span className="fb-table__tile" aria-hidden>{initials(r.category)}</span>
-                      <span className="fb-table__name"><Link href={r.href}>{r.name}</Link></span>
+                      <span className="fb-table__name"><ShellLink href={r.href}>{r.name}</ShellLink></span>
                       {multi && <span className="fb-table__lots">{r.lots.length} packs</span>}
                     </div>
                   </td>
@@ -225,9 +224,9 @@ export function InventoryTable({ rows, onQtyChange, onLotQtyChange, disabled }: 
                   <td className="is-muted">{r.added}</td>
                   <td><Badge tone={r.status} dot /></td>
                   <td className="is-num">
-                    <QuantityStepper size="sm" value={r.qty} unit={r.unit} onChange={(n) => onQtyChange(r, n)} label={`Quantity of ${r.name}`} trashAtOne disabled={disabled} />
+                    <QuantityStepper size="sm" value={r.qty} unit={r.unit} onChange={(n) => onQtyChange(r, n)} label={`Quantity of ${r.name}`} trashAtOne />
                   </td>
-                  <td className="is-action"><Link href={r.href} className="fb-iconbtn fb-iconbtn--ghost fb-iconbtn--sm" aria-label={`Open ${r.name}`}><Icon name="chevronRight" size={16} /></Link></td>
+                  <td className="is-action"><ShellLink href={r.href} className="fb-iconbtn fb-iconbtn--ghost fb-iconbtn--sm" aria-label={`Open ${r.name}`}><Icon name="chevronRight" size={16} /></ShellLink></td>
                 </tr>
                 {expanded && r.lots.map((l, i) => (
                   <tr key={l.id} className="fb-table__lot">
@@ -242,7 +241,7 @@ export function InventoryTable({ rows, onQtyChange, onLotQtyChange, disabled }: 
                     <td className="is-muted">{l.added.replace(/^Added /, '')}</td>
                     <td><Badge tone={l.status} dot /></td>
                     <td className="is-num">
-                      <QuantityStepper size="sm" value={l.qty} unit={l.unit} onChange={(n) => onLotQtyChange(r, l, n)} label={`Quantity in pack ${i + 1} of ${r.name}`} trashAtOne disabled={disabled} />
+                      <QuantityStepper size="sm" value={l.qty} unit={l.unit} onChange={(n) => onLotQtyChange(r, l, n)} label={`Quantity in pack ${i + 1} of ${r.name}`} trashAtOne disabled={isUnsaved(l.id)} />
                     </td>
                     <td className="is-action" />
                   </tr>
@@ -256,7 +255,18 @@ export function InventoryTable({ rows, onQtyChange, onLotQtyChange, disabled }: 
   );
 }
 
-export type Tab = { id: string; label: string; icon: IconName; href: string };
+export type Tab = {
+  id: string;
+  label: string;
+  icon: IconName;
+  href: string;
+  /** Drawn by HouseholdShell itself, without a request. */
+  inShell?: boolean;
+};
+
+export function TabLink({ tab, ...rest }: Omit<React.ComponentProps<'a'>, 'href'> & { tab: Tab }) {
+  return tab.inShell ? <ShellLink href={tab.href} {...rest} /> : <Link href={tab.href} prefetch {...rest} />;
+}
 
 export function TabBar({ items, active, onSelect, onVoice, voiceState }: {
   items: Tab[];
@@ -267,10 +277,10 @@ export function TabBar({ items, active, onSelect, onVoice, voiceState }: {
 }) {
   const half = Math.ceil(items.length / 2);
   const tab = (t: Tab) => (
-    <Link key={t.id} href={t.href} onClick={() => onSelect?.(t.id)} className={cx('fb-tab', t.id === active && 'is-active')} aria-current={t.id === active ? 'page' : undefined}>
+    <TabLink key={t.id} tab={t} onClick={() => onSelect?.(t.id)} className={cx('fb-tab', t.id === active && 'is-active')} aria-current={t.id === active ? 'page' : undefined}>
       <Icon name={t.icon} size={22} />
       <span>{t.label}</span>
-    </Link>
+    </TabLink>
   );
   return (
     <nav className="fb-tabbar" aria-label="Main">

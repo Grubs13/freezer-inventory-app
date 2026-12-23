@@ -3,12 +3,18 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useOptimistic, useRef, useState } from 'react';
-import { TabBar, Toast, type Tab } from '@/components/frostbox/inventory';
+import { ActivityScreen } from './activity/ActivityScreen';
+import { InventoryScreen } from './InventoryScreen';
+import { ItemDetail } from './item/[itemId]/ItemDetail';
+import { TabBar, TabLink, Toast, type Tab } from '@/components/frostbox/inventory';
 import { Icon, Mark } from '@/components/frostbox/ui';
 import { raiseKeyboard, VoiceSheet, type VoiceMode } from '@/components/frostbox/VoiceSheet';
 import { localToday, type Draft, type InventoryItem, type Source } from '@/lib/domain';
-import { apply, applyActions, editItem, editPack, loadInventory, toActions, type Action, type Applied, type ItemPatch, type PackPatch } from '@/lib/inventory';
-import { freezerCookie, setPref, TZ_COOKIE } from '@/lib/prefs';
+import {
+  apply, applyActions, editItem, editPack, loadHousehold, toActions,
+  type Action, type Applied, type HouseholdData, type ItemPatch, type Movement, type PackPatch,
+} from '@/lib/inventory';
+import { freezerCookie, setPref, TZ_COOKIE, WIDE_COOKIE } from '@/lib/prefs';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import type { Change } from '@/lib/views';
 
@@ -21,8 +27,14 @@ type Household = {
   setFreezerId: (id: string) => void;
   items: InventoryItem[];
   inFreezer: InventoryItem[];
+  /** The newest movements in the household, newest first. */
+  log: Movement[];
+  /** "You", or the first part of a member's email. */
+  nameOf: (userId: string) => string;
   today: string;
-  busy: boolean;
+  timeZone: string;
+  /** Whether the desktop layout fits. Undefined until a device has told us, and then both layouts are drawn. */
+  wide: boolean | undefined;
   change: (c: Change, source?: Source) => Promise<void>;
   /** Correct an item or one of its packs. Each resolves to an error message, or null after showing `done`. */
   fixItem: (itemId: string, patch: ItemPatch, done: string) => Promise<string | null>;
@@ -40,20 +52,31 @@ export function useHousehold(): Household {
 
 type ToastState = { text: string; detail?: string; undo?: Action[]; error?: boolean; freezerId: string };
 
-export function HouseholdShell({ household, freezers, initialItems, initialFreezerId, initialToday, children }: {
-  household: { id: string; name: string };
-  freezers: Freezer[];
-  initialItems: InventoryItem[];
-  initialFreezerId: string;
-  /** The server's best reading of the device's date, from the time zone cookie. Corrected after hydration. */
+export function HouseholdShell({ loaded, userId, initialFreezerId, initialToday, initialTimeZone, initialWide, children }: {
+  /** The household as the server last read it. A newer reading replaces what the shell holds. */
+  loaded: HouseholdData;
+  userId: string;
+  initialFreezerId?: string;
+  /** The server's best reading of the device's date and time zone, from a cookie. Corrected after hydration. */
   initialToday: string;
+  initialTimeZone: string;
+  initialWide?: boolean;
   children: React.ReactNode;
 }) {
   const supabase = useMemo(() => supabaseBrowser(), []);
   const pathname = usePathname();
-  const [items, setItems] = useState(initialItems);
-  const [freezerId, setFreezerIdState] = useState(initialFreezerId);
+  const [data, setData] = useState(loaded);
+  const [adopted, setAdopted] = useState(loaded);
+  if (loaded !== adopted) {
+    setAdopted(loaded);
+    setData(loaded);
+  }
+  const { household, freezers, items, log, members } = data;
+  const [chosenFreezer, setChosenFreezer] = useState(initialFreezerId);
+  const freezer = freezers.find((f) => f.id === chosenFreezer) ?? freezers[0];
+  const freezerId = freezer.id;
   const [today, setToday] = useState(initialToday);
+  const [timeZone, setTimeZone] = useState(initialTimeZone);
   const [shown, preview] = useOptimistic(items, (current: InventoryItem[], actions: Action[]) => applyActions(current, actions, today));
   const [busy, setBusy] = useState(false);
   const [voice, setVoice] = useState<VoiceMode | null>(null);
@@ -65,22 +88,43 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
 
   useEffect(() => {
     setToday(localToday());
-    setPref(TZ_COOKIE, Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    setTimeZone(zone);
+    setPref(TZ_COOKIE, zone);
+  }, []);
+
+  const [wide, setWide] = useState(initialWide);
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const read = () => {
+      setWide(desktop.matches);
+      setPref(WIDE_COOKIE, desktop.matches ? '1' : '0');
+    };
+    read();
+    desktop.addEventListener('change', read);
+    return () => desktop.removeEventListener('change', read);
   }, []);
 
   const setFreezerId = useCallback((id: string) => {
-    setFreezerIdState(id);
+    setChosenFreezer(id);
     setPref(freezerCookie(household.id), id);
   }, [household.id]);
 
   const loads = useRef(0);
-  /** Reloads the list. When reloads overlap, only the newest one's result is kept. */
+  /** Reloads the household. When reloads overlap, only the newest one's result is kept. Offline, what's shown stays. */
   const refresh = useCallback(async () => {
     const load = ++loads.current;
-    const next = await loadInventory(supabase, household.id);
-    if (load === loads.current) startTransition(() => setItems(next));
+    const next = await loadHousehold(supabase, household.id).catch(() => undefined);
+    if (load !== loads.current || next === undefined) return;
+    if (next === null) {
+      // The household is gone, or no longer theirs.
+      window.location.assign('/?all=1');
+      return;
+    }
+    startTransition(() => setData((shown) => (JSON.stringify(shown) === JSON.stringify(next) ? shown : next)));
   }, [supabase, household.id]);
 
+  const base = `/h/${household.id}`;
   useEffect(() => {
     // One save can insert a movement per pack, so a burst of events becomes one reload.
     let pending: ReturnType<typeof setTimeout> | undefined;
@@ -110,14 +154,23 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
     toastTimer.current = setTimeout(() => setToast(null), t.error ? 6000 : 5000);
   }, []);
 
-  /** Shows the change at once, then saves it. If saving fails, the list goes back to what the database holds. */
+  const saves = useRef({ waiting: 0, last: Promise.resolve() as Promise<unknown> });
+  /**
+   * Shows the change at once, then saves it after any saves still waiting, so quick taps all count and land in order.
+   * The last save in a run reloads the household, which also drops the preview of any save that failed.
+   */
   const run = useCallback((target: string, actions: Action[], source: Source) => new Promise<Applied>((resolve) => {
+    const queue = saves.current;
+    queue.waiting++;
     setBusy(true);
     startTransition(async () => {
       preview(actions);
-      const result = await apply(supabase, target, actions, source);
-      if (!result.error) await refresh();
-      setBusy(false);
+      const saved = queue.last.then(() => apply(supabase, target, actions, source));
+      queue.last = saved;
+      const result = await saved;
+      queue.waiting--;
+      if (queue.waiting === 0) await refresh();
+      if (queue.waiting === 0) setBusy(false);
       resolve(result);
     });
   }), [supabase, refresh, preview]);
@@ -153,32 +206,43 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
     return null;
   }
 
-  const freezer = freezers.find((f) => f.id === freezerId) ?? freezers[0];
   const inFreezer = useMemo(() => shown.filter((i) => i.freezerId === freezer.id), [shown, freezer.id]);
-  const base = `/h/${household.id}`;
   const tabs: Tab[] = [
-    { id: 'inventory', label: 'Inventory', icon: 'freezer', href: base },
-    { id: 'activity', label: 'Activity', icon: 'clock', href: `${base}/activity` },
+    { id: 'inventory', label: 'Inventory', icon: 'freezer', href: base, inShell: true },
+    { id: 'activity', label: 'Activity', icon: 'clock', href: `${base}/activity`, inShell: true },
     { id: 'households', label: 'Households', icon: 'layers', href: `${base}/households` },
     { id: 'settings', label: 'Settings', icon: 'settings', href: `${base}/settings` },
   ];
+  const itemId = pathname.startsWith(`${base}/item/`) ? pathname.slice(`${base}/item/`.length) : null;
+  const screen = itemId ? <ItemDetail key={itemId} itemId={itemId} />
+    : pathname === base ? <InventoryScreen />
+    : pathname === `${base}/activity` ? <ActivityScreen />
+    : children;
   const active = tapped ?? tabs.find((t) => t.href !== base && pathname.startsWith(t.href))?.id ?? 'inventory';
 
-  const openVoice = (mode: VoiceMode) => {
+  const openVoice = useCallback((mode: VoiceMode) => {
     if (mode === 'voice') raiseKeyboard();
     setVoice(mode);
-  };
+  }, []);
 
-  const value: Household = { household, freezers, freezer, setFreezerId, items: shown, inFreezer, today, busy, change, fixItem, fixPack, openVoice };
+  const nameOf = useMemo(() => {
+    const names = new Map(members.map((m) => [m.userId, m.userId === userId ? 'You' : m.email.split('@')[0]]));
+    return (id: string) => names.get(id) ?? 'Former member';
+  }, [members, userId]);
+  // Kept the same between renders, so lighting up a tab or showing a toast doesn't redraw the whole screen.
+  const value: Household = useMemo(
+    () => ({ household, freezers, freezer, setFreezerId, items: shown, inFreezer, log, nameOf, today, timeZone, wide, change, fixItem, fixPack, openVoice }),
+    [household, freezers, freezer, setFreezerId, shown, inFreezer, log, nameOf, today, timeZone, wide, change, fixItem, fixPack, openVoice],
+  );
 
   return (
     <div className="shell">
       <aside className="shell__side" aria-label="Sidebar">
         <Link href={base} className="fb-side__logo"><Mark />Frostbox</Link>
         {tabs.map((t) => (
-          <Link key={t.id} href={t.href} onClick={() => setTapped(t.id)} className="fb-side__nav" aria-current={t.id === active ? 'page' : undefined}>
+          <TabLink key={t.id} tab={t} onClick={() => setTapped(t.id)} className="fb-side__nav" aria-current={t.id === active ? 'page' : undefined}>
             <Icon name={t.icon} size={18} />{t.label}
-          </Link>
+          </TabLink>
         ))}
         <label className="fb-side__freezer">
           <span className="t-overline muted">Freezer</span>
@@ -189,7 +253,7 @@ export function HouseholdShell({ household, freezers, initialItems, initialFreez
       </aside>
 
       <main className="shell__main">
-        <HouseholdContext.Provider value={value}>{children}</HouseholdContext.Provider>
+        <HouseholdContext.Provider value={value}>{screen}</HouseholdContext.Provider>
       </main>
 
       <div className="shell__tabs">

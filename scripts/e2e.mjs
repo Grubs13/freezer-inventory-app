@@ -69,6 +69,14 @@ async function say(page, sentence) {
   });
 }
 
+async function until(check, what) {
+  for (let i = 0; i < 50; i++) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.fail(what);
+}
+
 const sheet = (page) => page.getByRole('dialog');
 const row = (page, name) => page.getByTestId('item-row').filter({ has: page.getByText(name, { exact: true }) });
 const amountOf = (page, name) => row(page, name).locator('.fb-stepper__val');
@@ -162,6 +170,7 @@ try {
   await me.getByRole('link', { name: 'Open Ground turkey' }).click();
   await me.waitForURL(/\/item\//);
   const lots = me.getByTestId('lot');
+  await lots.nth(1).waitFor();
   assert.equal(await lots.count(), 2, 'two packs listed');
   assert.match(await lots.first().textContent(), /Added Oct 2.*Use first/);
   await shot(me, '3-item-detail');
@@ -264,6 +273,12 @@ try {
   await me.getByRole('button', { name: 'Save 1 change' }).click();
   await amountOf(them, 'Peas').waitFor({ timeout: 10000 });
   console.log('ok  member screen updates live when the owner adds food');
+
+  const plus = row(them, 'Peas').getByRole('button', { name: 'Add one' });
+  for (let i = 0; i < 4; i++) await plus.click({ delay: 0 });
+  await toast(them).filter({ hasText: /Added 1 bag of Peas/ }).waitFor();
+  await until(async () => (await amountOf(me, 'Peas').textContent()) === '6 bags', 'four quick taps all reach the other member');
+  console.log('ok  quick taps on a stepper all count');
 
   const strangerInvitedAt = Date.now() - 1000;
   assert.equal((await admin.auth.admin.inviteUserByEmail(stranger)).error, null);

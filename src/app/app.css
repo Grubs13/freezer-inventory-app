@@ -187,3 +187,7 @@ details > summary::-webkit-details-marker { display: none; }
 .skeleton > span { height: 44px; border-radius: var(--radius-md); background: var(--surface-sunken); animation: skeleton-fade 1.2s ease-in-out infinite alternate; }
 @keyframes skeleton-fade { to { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .skeleton > span { animation: none; } }
+
+/* History rows below the screen aren't laid out until they come near it. Not for rows with buttons: the list would
+   shift as they get their real height, and a quick second tap would miss. */
+.fb-history > li { content-visibility: auto; contain-intrinsic-size: auto 61px; }
