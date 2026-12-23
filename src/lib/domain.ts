@@ -83,6 +83,10 @@ export function initials(label: string): string {
     .toUpperCase();
 }
 
+// Building a formatter costs far more than using one, and a list formats several dates per row.
+export const monthDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+const monthDayYear = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
 const DAY = 86_400_000;
 const parse = (iso: string) => new Date(`${iso}T12:00:00`);
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -148,7 +152,7 @@ export function formatAmount(quantity: number, unit: Unit): string {
 export function shortDate(frozenOn: string, today: string, withYear = false): string {
   const d = parse(frozenOn);
   const sameYear = d.getFullYear() === parse(today).getFullYear();
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(withYear || !sameYear ? { year: 'numeric' } : {}) });
+  return (withYear || !sameYear ? monthDayYear : monthDay).format(d);
 }
 
 /** "Added today", "Added yesterday", "Added Sep 12". */

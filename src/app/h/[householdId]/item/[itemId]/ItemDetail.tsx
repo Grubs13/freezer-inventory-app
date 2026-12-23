@@ -1,48 +1,45 @@
 'use client';
 
-import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { useHousehold } from '../../HouseholdShell';
+import { ShellLink } from '@/components/frostbox/ShellLink';
 import { LotList } from '@/components/frostbox/inventory';
 import { Button, Icon, StatCard } from '@/components/frostbox/ui';
 import { CATEGORIES, UNITS, bestBy, categoryOf, daysSince, formatNumber, initials, shortDate, total, unitWord, type Category, type InventoryItem, type Unit } from '@/lib/domain';
-import type { ItemPatch } from '@/lib/inventory';
+import { loadItemLog, LOG_SIZE, type ItemPatch, type Movement } from '@/lib/inventory';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import { itemStatus, lotViews, stepLot } from '@/lib/views';
 
-type Movement = { id: number; delta: number; source: string; user_id: string; created_at: string };
-
 export function ItemDetail({ itemId }: { itemId: string }) {
-  const { household, freezers, freezer, setFreezerId, items, today, busy, change, fixItem, fixPack } = useHousehold();
+  const { household, freezers, freezer, setFreezerId, items, log, nameOf, today, timeZone, change, fixItem, fixPack } = useHousehold();
   const [editing, setEditing] = useState(false);
   const supabase = useMemo(() => supabaseBrowser(), []);
   const item = items.find((i) => i.id === itemId);
-  const [history, setHistory] = useState<{ rows: Movement[]; who: Map<string, string> } | null>(null);
+  const [older, setOlder] = useState<Movement[] | null>(null);
   const have = item ? total(item) : 0;
 
   useEffect(() => {
     if (item && item.freezerId !== freezer.id) setFreezerId(item.freezerId);
   }, [item, freezer.id, setFreezerId]);
 
+  // The household's log usually holds this item's whole history. Only a full log can be missing older entries.
+  const cutOff = log.length === LOG_SIZE;
   useEffect(() => {
+    if (!cutOff) return;
     let live = true;
-    void (async () => {
-      const [{ data: rows }, { data: members }, { data: me }] = await Promise.all([
-        supabase.from('movements').select('id, delta, source, user_id, created_at').eq('item_id', itemId).order('created_at', { ascending: false }).limit(50),
-        supabase.from('memberships').select('user_id, email').eq('household_id', household.id),
-        supabase.auth.getUser(),
-      ]);
-      if (!live) return;
-      const who = new Map((members ?? []).map((m) => [m.user_id as string, m.user_id === me.user?.id ? 'You' : (m.email as string).split('@')[0]]));
-      setHistory({ rows: (rows ?? []) as Movement[], who });
-    })();
+    void loadItemLog(supabase, itemId).then((rows) => { if (live) setOlder(rows); });
     return () => {
       live = false;
     };
-  }, [supabase, itemId, household.id, have]);
+  }, [supabase, itemId, cutOff]);
+  const recent = log.filter((m) => m.itemId === itemId);
+  const seen = new Set(recent.map((m) => m.id));
+  const history = [...recent, ...(older ?? []).filter((m) => !seen.has(m.id))];
+
+  const when = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone });
 
   const back = (
-    <Link href={`/h/${household.id}`} className="fb-back"><Icon name="chevronLeft" size={20} />{freezers.find((f) => f.id === item?.freezerId)?.name ?? freezer.name}</Link>
+    <ShellLink href={`/h/${household.id}`} className="fb-back"><Icon name="chevronLeft" size={20} />{freezers.find((f) => f.id === item?.freezerId)?.name ?? freezer.name}</ShellLink>
   );
   if (!item) {
     return (
@@ -87,7 +84,7 @@ export function ItemDetail({ itemId }: { itemId: string }) {
               hint={`oldest pack, ${bestBy(item.category, oldestLot).slice(0, 4)}`} />
           </div>
           <div style={{ marginTop: 'var(--space-4)' }}>
-            <LotList lots={lotViews(item, today)} unit={weighed ? item.unit : undefined} onAdd={addPack} disabled={busy}
+            <LotList lots={lotViews(item, today)} unit={weighed ? item.unit : undefined} onAdd={addPack}
               onQtyChange={(l, n) => change(stepLot(item, item.lots.find((x) => x.id === l.id)!, n, today))}
               onEdit={(l, patch) => fixPack(l.id, patch, patch.frozen_on ? `Pack moved to ${shortDate(patch.frozen_on, today)}`
                 : patch.best_by ? `Best-by set to ${shortDate(patch.best_by, today)}` : 'Best-by back to the default')} />
@@ -96,23 +93,23 @@ export function ItemDetail({ itemId }: { itemId: string }) {
       ) : (
         <div className="empty">
           <p className="t-heading">None left in the freezer.</p>
-          <Button variant="primary" size="lg" icon="plus" onClick={addPack} disabled={busy}>Add a pack</Button>
+          <Button variant="primary" size="lg" icon="plus" onClick={addPack}>Add a pack</Button>
         </div>
       )}
 
       <div className="fb-section-head"><h2>History</h2></div>
-      {history && history.rows.length > 0 ? (
+      {history.length > 0 ? (
         <ul className="fb-history">
-          {history.rows.map((m) => {
-            const n = Number(m.delta);
+          {history.map((m) => {
+            const n = m.delta;
             const word = unitWord(Math.abs(n), item.unit);
             return (
               <li key={m.id}>
                 <Icon name={n > 0 ? 'plus' : 'minus'} size={16} />
                 <div>
                   {n > 0 ? 'Added' : 'Removed'} {formatNumber(Math.abs(n))}{word ? ` ${word}` : ''}
-                  <time dateTime={m.created_at}>
-                    {new Date(m.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} · {history.who.get(m.user_id) ?? 'Former member'}
+                  <time dateTime={m.at}>
+                    {when.format(new Date(m.at))} · {nameOf(m.userId)}
                     {m.source === 'voice' ? ' · by voice' : ''}
                   </time>
                 </div>
@@ -121,7 +118,7 @@ export function ItemDetail({ itemId }: { itemId: string }) {
           })}
         </ul>
       ) : (
-        <p className="muted t-label" style={{ fontWeight: 400 }}>{history ? 'No history yet.' : 'Loading…'}</p>
+        <p className="muted t-label" style={{ fontWeight: 400 }}>{cutOff && !older ? 'Loading…' : 'No history yet.'}</p>
       )}
     </>
   );

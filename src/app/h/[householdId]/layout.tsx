@@ -2,26 +2,22 @@ import { cookies } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { HouseholdShell } from './HouseholdShell';
 import { todayIn } from '@/lib/domain';
-import { loadInventory } from '@/lib/inventory';
-import { freezerCookie, TZ_COOKIE } from '@/lib/prefs';
+import { loadHousehold } from '@/lib/inventory';
+import { freezerCookie, TZ_COOKIE, WIDE_COOKIE } from '@/lib/prefs';
 import { requireUser } from '@/lib/supabase/server';
 
 export default async function HouseholdLayout({ params, children }: { params: Promise<{ householdId: string }>; children: React.ReactNode }) {
   const { householdId } = await params;
-  const { supabase } = await requireUser();
-  const [{ data: household }, { data: freezers }, items] = await Promise.all([
-    supabase.from('households').select('id, name').eq('id', householdId).maybeSingle(),
-    supabase.from('freezers').select('id, name').eq('household_id', householdId).order('created_at'),
-    loadInventory(supabase, householdId).catch((e: Error) => e),
-  ]);
-  if (!household || !freezers?.length) notFound();
-  if (items instanceof Error) throw items;
+  const { supabase, user } = await requireUser();
+  const loaded = await loadHousehold(supabase, householdId);
+  if (!loaded) notFound();
   const store = await cookies();
-  const saved = store.get(freezerCookie(householdId))?.value;
+  const timeZone = store.get(TZ_COOKIE)?.value;
+  const wide = store.get(WIDE_COOKIE)?.value;
 
   return (
-    <HouseholdShell key={freezers.map((f) => f.id + f.name).join()} household={household} freezers={freezers} initialItems={items}
-      initialFreezerId={freezers.some((f) => f.id === saved) ? saved! : freezers[0].id} initialToday={todayIn(store.get(TZ_COOKIE)?.value)}>
+    <HouseholdShell loaded={loaded} userId={user.id} initialFreezerId={store.get(freezerCookie(householdId))?.value}
+      initialToday={todayIn(timeZone)} initialTimeZone={timeZone ?? 'UTC'} initialWide={wide === undefined ? undefined : wide === '1'}>
       {children}
     </HouseholdShell>
   );

@@ -1,11 +1,9 @@
 import type { LotView } from '@/components/frostbox/inventory';
 import {
-  addedLabel, bestBy, freshness, formatNumber, shortDate, total, unitWord,
+  addedLabel, bestBy, freshness, formatNumber, monthDay, shortDate, total, unitWord,
   type Freshness, type InventoryItem, type Lot,
 } from './domain';
 import type { Action } from './inventory';
-
-const monthDay = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
 /** Steppers show units like "bags" or "lb". Packs and plain counts show just the number, as in the Frostbox lists. */
 export const stepperUnit = (item: InventoryItem, qty: number) => (item.unit === 'pack' ? undefined : unitWord(qty, item.unit) || undefined);
@@ -26,7 +24,7 @@ export function lotViews(item: InventoryItem, today: string, withYear = false): 
     unit: stepperUnit(item, l.quantity),
     date: l.frozenOn,
     added: withYear ? `Added ${shortDate(l.frozenOn, today, true)}` : addedLabel(l.frozenOn, today),
-    bestBy: withYear ? shortDate(bestBy(item.category, l), today, true) : monthDay(bestBy(item.category, l)),
+    bestBy: withYear ? shortDate(bestBy(item.category, l), today, true) : monthDay.format(new Date(`${bestBy(item.category, l)}T12:00:00`)),
     bestByDate: bestBy(item.category, l),
     bestBySet: l.bestBy !== null,
     status: lotStatus(item, l, today),

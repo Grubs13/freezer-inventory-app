@@ -69,6 +69,14 @@ async function say(page, sentence) {
   });
 }
 
+async function until(check, what) {
+  for (let i = 0; i < 50; i++) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.fail(what);
+}
+
 const sheet = (page) => page.getByRole('dialog');
 const row = (page, name) => page.getByTestId('item-row').filter({ has: page.getByText(name, { exact: true }) });
 const amountOf = (page, name) => row(page, name).locator('.fb-stepper__val');
@@ -162,6 +170,7 @@ try {
   await me.getByRole('link', { name: 'Open Ground turkey' }).click();
   await me.waitForURL(/\/item\//);
   const lots = me.getByTestId('lot');
+  await lots.nth(1).waitFor();
   assert.equal(await lots.count(), 2, 'two packs listed');
   assert.match(await lots.first().textContent(), /Added Oct 2.*Use first/);
   await shot(me, '3-item-detail');
@@ -264,6 +273,43 @@ try {
   await me.getByRole('button', { name: 'Save 1 change' }).click();
   await amountOf(them, 'Peas').waitFor({ timeout: 10000 });
   console.log('ok  member screen updates live when the owner adds food');
+
+  const plus = row(them, 'Peas').getByRole('button', { name: 'Add one' });
+  for (let i = 0; i < 4; i++) await plus.click({ delay: 0 });
+  await toast(them).filter({ hasText: /Added 1 bag of Peas/ }).waitFor();
+  await until(async () => (await amountOf(me, 'Peas').textContent()) === '6 bags', 'four quick taps all reach the other member');
+  console.log('ok  quick taps on a stepper all count');
+
+  // The worker keeps the inventory page on the device. Hold the network so only the kept copy can answer.
+  const keptPeas = () => them.evaluate(async () => {
+    const kept = await (await caches.open('frostbox-pages')).match(location.pathname);
+    const page = new DOMParser().parseFromString((await kept?.text()) ?? '', 'text/html');
+    const peas = [...page.querySelectorAll('[data-testid=item-row]')].find((r) => r.textContent.includes('Peas'));
+    return peas?.querySelector('.fb-stepper__val')?.textContent;
+  });
+  await until(async () => (await keptPeas()) === '6 bags', 'the page as it looks after the last change is kept on the device');
+  await them.context().setOffline(true);
+  const reopened = await them.context().newPage();
+  await reopened.goto(APP);
+  assert.equal(await amountOf(reopened, 'Peas').textContent(), '6 bags', 'the app opens with no connection and shows the last change');
+  await them.context().setOffline(false);
+  await reopened.close();
+  const phoneOfMember = them.context();
+  await them.close();
+  await row(me, 'Peas').getByRole('button', { name: 'Remove one' }).click();
+  await toast(me).filter({ hasText: /Removed 1 bag of Peas/ }).waitFor();
+  const later = await phoneOfMember.newPage();
+  await later.goto(APP);
+  await until(async () => (await amountOf(later, 'Peas').textContent()) === '5 bags', 'a kept page catches up with changes made while it was closed');
+  console.log('ok  the app opens from the copy on the device, offline too, and catches up');
+
+  await later.goto(`${home}/settings`);
+  await later.getByRole('button', { name: 'Sign out' }).click();
+  await later.waitForURL(/\/login/);
+  await until(() => later.evaluate(async () => !(await caches.has('frostbox-pages'))), 'signing out clears the kept pages');
+  await later.goto(APP);
+  await later.waitForURL(/\/login/);
+  console.log('ok  signing out leaves no inventory on the device');
 
   const strangerInvitedAt = Date.now() - 1000;
   assert.equal((await admin.auth.admin.inviteUserByEmail(stranger)).error, null);

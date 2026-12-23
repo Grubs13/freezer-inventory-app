@@ -10,7 +10,7 @@ import { itemStatus, lotViews, stepItem, stepLot, stepperUnit } from '@/lib/view
 type StatusFilter = 'all' | 'soon' | 'expired';
 
 export function InventoryScreen() {
-  const { household, freezers, freezer, setFreezerId, inFreezer, today, busy, change, openVoice } = useHousehold();
+  const { household, freezers, freezer, setFreezerId, inFreezer, today, wide, change, openVoice } = useHousehold();
   const [category, setCategory] = useState<Category | 'all'>('all');
   const [status, setStatus] = useState<StatusFilter>('all');
   const [query, setQuery] = useState('');
@@ -43,10 +43,10 @@ export function InventoryScreen() {
   const href = (i: InventoryItem) => `/h/${household.id}/item/${i.id}`;
   const row = (i: InventoryItem) => (
     <ItemRow key={i.id} name={i.name} category={categoryOf(i.category).label} qty={total(i)} unit={stepperUnit(i, total(i))}
-      status={statusOf.get(i.id)!} lots={lotViews(i, today)} href={href(i)} disabled={busy}
+      status={statusOf.get(i.id)!} lots={lotViews(i, today)} href={href(i)}
       onQtyChange={(n) => change(stepItem(i, n, today))} />
   );
-  const tableRows: InventoryRow[] = oldestFirst.map((i) => ({
+  const tableRows: InventoryRow[] = wide === false ? [] : oldestFirst.map((i) => ({
     id: i.id, name: i.name, category: categoryOf(i.category).label, status: statusOf.get(i.id)!, qty: total(i),
     unit: stepperUnit(i, total(i)), href: href(i), lots: lotViews(i, today, true),
     added: i.lots.length > 1 ? `Oldest ${shortDate(i.lots[0].frozenOn, today, true)}` : shortDate(i.lots[0].frozenOn, today, true),
@@ -110,7 +110,7 @@ export function InventoryScreen() {
         <div className="empty" style={{ marginTop: 'var(--space-6)' }}><p className="muted">Nothing matches. Try another search or category.</p></div>
       ) : (
         <>
-          <div className="only-mobile">
+          {wide !== true && <div className="only-mobile">
             {filtered ? (
               <>
                 <div className="fb-section-head"><h2>{visible.length} {visible.length === 1 ? 'item' : 'items'}</h2><span className="muted t-caption">Oldest first</span></div>
@@ -132,15 +132,15 @@ export function InventoryScreen() {
                 )}
               </>
             )}
-          </div>
-          <div className="only-desktop">
-            <InventoryTable rows={tableRows} disabled={busy}
+          </div>}
+          {wide !== false && <div className="only-desktop">
+            <InventoryTable rows={tableRows}
               onQtyChange={(r, n) => change(stepItem(byId.get(r.id)!, n, today))}
               onLotQtyChange={(r, l, n) => {
                 const item = byId.get(r.id)!;
                 change(stepLot(item, item.lots.find((x) => x.id === l.id)!, n, today));
               }} />
-          </div>
+          </div>}
         </>
       )}
     </>
